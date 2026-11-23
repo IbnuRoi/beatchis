@@ -1,0 +1,1016 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  /* Tier 1: Midnight Indigo & Emerald-Teal Light / Dark Palette */
+  --ios-bg-light: #eef2f8;
+  --ios-bg-dark: #090d16;
+  --ios-card-light: #ffffff;
+  --ios-card-dark: #131a2b;
+  --ios-card-border-light: rgba(79, 70, 229, 0.08);
+  --ios-card-border-dark: rgba(129, 140, 248, 0.13);
+  --ios-elevated-light: #f8fafc;
+  --ios-elevated-dark: #1b2438;
+  --ios-fill-light: rgba(79, 70, 229, 0.08);
+  --ios-fill-dark: rgba(129, 140, 248, 0.16);
+  --ios-fill-strong-light: rgba(79, 70, 229, 0.15);
+  --ios-fill-strong-dark: rgba(129, 140, 248, 0.26);
+
+  --ios-label-light: #0f172a;
+  --ios-label-dark: #f1f5f9;
+  --ios-secondary-label-light: #475569;
+  --ios-secondary-label-dark: #94a3b8;
+  --ios-tertiary-label-light: #64748b;
+  --ios-tertiary-label-dark: #64748b;
+  --ios-separator-light: rgba(79, 70, 229, 0.09);
+  --ios-separator-dark: rgba(129, 140, 248, 0.13);
+
+  --ios-blue-light: #4f46e5;
+  --ios-blue-dark: #818cf8;
+  --ios-green-light: #047857;
+  --ios-green-dark: #34d399;
+  --ios-orange-light: #d97706;
+  --ios-orange-dark: #fbbf24;
+  --ios-red-light: #dc2626;
+  --ios-red-dark: #fb7185;
+  --ios-indigo-light: #6d28d9;
+  --ios-indigo-dark: #a78bfa;
+  --ios-teal-light: #0d9488;
+  --ios-teal-dark: #2dd4bf;
+
+  --btn-primary-bg-light: linear-gradient(135deg, #4f46e5 0%, #2563eb 100%);
+  --btn-primary-bg-dark: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%);
+  --btn-green-bg-light: linear-gradient(135deg, #047857 0%, #0d9488 100%);
+  --btn-green-bg-dark: linear-gradient(135deg, #047857 0%, #0f766e 100%);
+
+  --font-sans: "Plus Jakarta Sans Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Outfit Variable", "Plus Jakarta Sans Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --ios-glass-light: rgba(255, 255, 255, 0.84);
+  --ios-glass-dark: rgba(19, 26, 43, 0.84);
+  --nav-border-light: rgba(79, 70, 229, 0.14);
+  --nav-border-dark: rgba(148, 163, 184, 0.22);
+  --nav-active-bg-light: rgba(79, 70, 229, 0.12);
+  --nav-active-bg-dark: rgba(129, 140, 248, 0.2);
+  --nav-bubble-bg-light: linear-gradient(180deg, rgba(79, 70, 229, 0.15) 0%, rgba(37, 99, 235, 0.1) 100%);
+  --nav-bubble-bg-dark: linear-gradient(180deg, rgba(129, 140, 248, 0.24) 0%, rgba(96, 165, 250, 0.14) 100%);
+  --nav-bubble-border-light: rgba(79, 70, 229, 0.22);
+  --nav-bubble-border-dark: rgba(129, 140, 248, 0.34);
+  --nav-bubble-shadow-light: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 2px 8px rgba(79, 70, 229, 0.12);
+  --nav-bubble-shadow-dark: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --nav-shadow-light: 0 14px 36px -8px rgba(15, 23, 42, 0.18), 0 4px 12px -2px rgba(79, 70, 229, 0.1);
+  --nav-shadow-dark: 0 18px 40px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --ambient-glow-light: radial-gradient(900px 420px at 50% -120px, rgba(79, 70, 229, 0.11), transparent 70%),
+    radial-gradient(600px 320px at 90% 10%, rgba(13, 148, 136, 0.08), transparent 65%);
+  --ambient-glow-dark: radial-gradient(900px 440px at 50% -120px, rgba(79, 70, 229, 0.22), transparent 70%),
+    radial-gradient(600px 320px at 90% 10%, rgba(13, 148, 136, 0.14), transparent 65%);
+
+  /* Tier 2: Semantic tokens (Light fallback for browsers without light-dark) */
+  --ios-bg: var(--ios-bg-light);
+  --ios-card: var(--ios-card-light);
+  --ios-card-border: var(--ios-card-border-light);
+  --ios-elevated: var(--ios-elevated-light);
+  --ios-fill: var(--ios-fill-light);
+  --ios-fill-strong: var(--ios-fill-strong-light);
+  --ios-label: var(--ios-label-light);
+  --ios-secondary: var(--ios-secondary-label-light);
+  --ios-tertiary: var(--ios-tertiary-label-light);
+  --ios-separator: var(--ios-separator-light);
+  --ios-blue: var(--ios-blue-light);
+  --ios-green: var(--ios-green-light);
+  --ios-orange: var(--ios-orange-light);
+  --ios-red: var(--ios-red-light);
+  --ios-indigo: var(--ios-indigo-light);
+  --ios-teal: var(--ios-teal-light);
+  --btn-primary-bg: var(--btn-primary-bg-light);
+  --btn-green-bg: var(--btn-green-bg-light);
+  --ios-glass: var(--ios-glass-light);
+  --nav-border: var(--nav-border-light);
+  --nav-active-bg: var(--nav-active-bg-light);
+  --nav-bubble-bg: var(--nav-bubble-bg-light);
+  --nav-bubble-border: var(--nav-bubble-border-light);
+  --nav-bubble-shadow: var(--nav-bubble-shadow-light);
+  --nav-shadow: var(--nav-shadow-light);
+  --ambient-glow: var(--ambient-glow-light);
+  --scrollbar-thumb: #94a3b8;
+  --scrollbar-track: #e2e8f0;
+
+  @media (prefers-color-scheme: dark) {
+    --ios-bg: var(--ios-bg-dark);
+    --ios-card: var(--ios-card-dark);
+    --ios-card-border: var(--ios-card-border-dark);
+    --ios-elevated: var(--ios-elevated-dark);
+    --ios-fill: var(--ios-fill-dark);
+    --ios-fill-strong: var(--ios-fill-strong-dark);
+    --ios-label: var(--ios-label-dark);
+    --ios-secondary: var(--ios-secondary-label-dark);
+    --ios-tertiary: var(--ios-tertiary-label-dark);
+    --ios-separator: var(--ios-separator-dark);
+    --ios-blue: var(--ios-blue-dark);
+    --ios-green: var(--ios-green-dark);
+    --ios-orange: var(--ios-orange-dark);
+    --ios-red: var(--ios-red-dark);
+    --ios-indigo: var(--ios-indigo-dark);
+    --ios-teal: var(--ios-teal-dark);
+    --btn-primary-bg: var(--btn-primary-bg-dark);
+    --btn-green-bg: var(--btn-green-bg-dark);
+    --ios-glass: var(--ios-glass-dark);
+    --nav-border: var(--nav-border-dark);
+    --nav-active-bg: var(--nav-active-bg-dark);
+    --nav-bubble-bg: var(--nav-bubble-bg-dark);
+    --nav-bubble-border: var(--nav-bubble-border-dark);
+    --nav-bubble-shadow: var(--nav-bubble-shadow-dark);
+    --nav-shadow: var(--nav-shadow-dark);
+    --ambient-glow: var(--ambient-glow-dark);
+    --scrollbar-thumb: #475569;
+    --scrollbar-track: #131a2b;
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --ios-bg: light-dark(var(--ios-bg-light), var(--ios-bg-dark));
+    --ios-card: light-dark(var(--ios-card-light), var(--ios-card-dark));
+    --ios-card-border: light-dark(var(--ios-card-border-light), var(--ios-card-border-dark));
+    --ios-elevated: light-dark(var(--ios-elevated-light), var(--ios-elevated-dark));
+    --ios-fill: light-dark(var(--ios-fill-light), var(--ios-fill-dark));
+    --ios-fill-strong: light-dark(var(--ios-fill-strong-light), var(--ios-fill-strong-dark));
+    --ios-label: light-dark(var(--ios-label-light), var(--ios-label-dark));
+    --ios-secondary: light-dark(var(--ios-secondary-label-light), var(--ios-secondary-label-dark));
+    --ios-tertiary: light-dark(var(--ios-tertiary-label-light), var(--ios-tertiary-label-dark));
+    --ios-separator: light-dark(var(--ios-separator-light), var(--ios-separator-dark));
+    --ios-blue: light-dark(var(--ios-blue-light), var(--ios-blue-dark));
+    --ios-green: light-dark(var(--ios-green-light), var(--ios-green-dark));
+    --ios-orange: light-dark(var(--ios-orange-light), var(--ios-orange-dark));
+    --ios-red: light-dark(var(--ios-red-light), var(--ios-red-dark));
+    --ios-indigo: light-dark(var(--ios-indigo-light), var(--ios-indigo-dark));
+    --ios-teal: light-dark(var(--ios-teal-light), var(--ios-teal-dark));
+    --ios-glass: light-dark(var(--ios-glass-light), var(--ios-glass-dark));
+    --nav-border: light-dark(var(--nav-border-light), var(--nav-border-dark));
+    --nav-active-bg: light-dark(var(--nav-active-bg-light), var(--nav-active-bg-dark));
+    --scrollbar-thumb: light-dark(#94a3b8, #475569);
+    --scrollbar-track: light-dark(#e2e8f0, #131a2b);
+  }
+
+  color-scheme: light dark;
+  accent-color: var(--ios-blue);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  interpolate-size: allow-keywords;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+    --btn-primary-bg: var(--btn-primary-bg-dark);
+    --btn-green-bg: var(--btn-green-bg-dark);
+    --nav-bubble-bg: var(--nav-bubble-bg-dark);
+    --nav-bubble-border: var(--nav-bubble-border-dark);
+    --nav-bubble-shadow: var(--nav-bubble-shadow-dark);
+    --nav-shadow: var(--nav-shadow-dark);
+    --ambient-glow: var(--ambient-glow-dark);
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+    --btn-primary-bg: var(--btn-primary-bg-light);
+    --btn-green-bg: var(--btn-green-bg-light);
+    --nav-bubble-bg: var(--nav-bubble-bg-light);
+    --nav-bubble-border: var(--nav-bubble-border-light);
+    --nav-bubble-shadow: var(--nav-bubble-shadow-light);
+    --nav-shadow: var(--nav-shadow-light);
+    --ambient-glow: var(--ambient-glow-light);
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  min-block-size: 100dvh;
+  overflow-x: clip;
+  background-color: var(--ios-bg);
+  background-image: var(--ambient-glow);
+  color: var(--ios-label);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.ios-glass {
+  background-color: var(--ios-glass);
+  backdrop-filter: saturate(185%) blur(22px);
+  -webkit-backdrop-filter: saturate(185%) blur(22px);
+}
+
+.ios-floating-nav {
+  background-color: var(--ios-glass);
+  border: 1px solid var(--nav-border);
+  box-shadow: var(--nav-shadow);
+  backdrop-filter: saturate(190%) blur(24px);
+  -webkit-backdrop-filter: saturate(190%) blur(24px);
+}
+
+/* Sliding iOS-style liquid bubble indicator in bottom navbar */
+.nav-pill-list {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding: 6px;
+  margin: 0;
+  list-style: none;
+}
+
+.nav-pill-item {
+  position: relative;
+  z-index: 1;
+}
+
+.nav-pill-item.is-active {
+  anchor-name: --active-nav-tab;
+}
+
+.nav-pill-list::before {
+  content: "";
+  position: absolute;
+  border-radius: 22px;
+  background: var(--nav-bubble-bg);
+  border: 1px solid var(--nav-bubble-border);
+  box-shadow: var(--nav-bubble-shadow);
+  pointer-events: none;
+  z-index: 0;
+}
+
+@supports (position-anchor: --active-nav-tab) {
+  .nav-pill-list::before {
+    position-anchor: --active-nav-tab;
+    inset-block-start: anchor(top);
+    inset-block-end: anchor(bottom);
+    inset-inline-start: anchor(left);
+    inset-inline-end: anchor(right);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-pill-list::before {
+      transition: inset 0.38s cubic-bezier(0.22, 1.15, 0.36, 1);
+    }
+  }
+}
+
+@supports not (position-anchor: --active-nav-tab) {
+  .nav-pill-list::before {
+    inset-block: 6px;
+    inset-inline-start: 6px;
+    width: calc((100% - 12px) / 5);
+    transform: translateX(calc(var(--active-index, 0) * 100%));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .nav-pill-list::before {
+      transition: transform 0.38s cubic-bezier(0.22, 1.15, 0.36, 1);
+    }
+  }
+}
+
+.nav-pill-btn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-inline-size: 0;
+  min-block-size: 50px;
+  padding: 6px 2px;
+  border-radius: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: clamp(0.6rem, 2.5dvw, 0.6875rem);
+  transition: color 0.2s ease, transform 0.16s ease;
+}
+
+.nav-pill-btn > span:last-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-pill-btn .nav-pill-icon {
+  transition: transform 0.3s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+
+.nav-pill-item.is-active .nav-pill-btn .nav-pill-icon {
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-pill-btn .nav-pill-icon {
+    transition: none;
+  }
+  .nav-pill-item.is-active .nav-pill-btn .nav-pill-icon {
+    transform: none;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-transition {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: page-enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.ios-card {
+  background-color: var(--ios-card);
+  border: 1px solid var(--ios-card-border);
+  border-radius: 16px;
+  box-shadow: 0 4px 18px -4px rgba(15, 23, 42, 0.06);
+}
+
+.btn-primary {
+  background-color: #4f46e5;
+  background-image: var(--btn-primary-bg);
+  color: #ffffff;
+}
+
+.btn-success {
+  background-color: #047857;
+  background-image: var(--btn-green-bg);
+  color: #ffffff;
+}
+
+@media (forced-colors: active) {
+  html,
+  body {
+    background-image: none;
+  }
+
+  .ios-card,
+  .ios-floating-nav {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .btn-primary,
+  .btn-success {
+    background-image: none;
+    border: 1px solid ButtonText;
+  }
+
+  .ios-floating-nav button[aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .nav-pill-list::before {
+    background: transparent;
+    box-shadow: none;
+    border: 2px solid Highlight;
+  }
+}
+
+@layer base {
+  .divide-y > :not(:last-child),
+  .divide-x > :not(:last-child) {
+    border-color: var(--ios-separator);
+  }
+}
+
+.ios-hairline-b {
+  border-bottom: 1px solid var(--ios-separator);
+}
+
+.ios-hairline-t {
+  border-top: 1px solid var(--ios-separator);
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Native <dialog> iOS Bottom Sheet styling */
+dialog.ios-sheet {
+  margin: auto 0 0 0;
+  padding: 0;
+  border: none;
+  width: 100%;
+  max-width: 100%;
+  max-height: 92dvh;
+  border-radius: 20px 20px 0 0;
+  background-color: var(--ios-bg);
+  color: var(--ios-label);
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
+}
+
+@media (min-width: 640px) {
+  dialog.ios-sheet {
+    margin: auto;
+    max-width: 520px;
+    max-height: 86dvh;
+    border-radius: 20px;
+  }
+}
+
+dialog.ios-sheet[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(9, 13, 22, 0.52);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.25s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog[open]::backdrop {
+  background-color: rgba(9, 13, 22, 0.52);
+
+  @starting-style {
+    background-color: rgba(9, 13, 22, 0);
+  }
+}
+
+/* Theme-matched Calendar & Time Modal Dialog */
+dialog.ios-calendar-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(352px, calc(100dvw - 24px));
+  max-width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px;
+  border: 1px solid var(--nav-border);
+  background-color: var(--ios-card);
+  color: var(--ios-label);
+  box-shadow: var(--nav-shadow);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.26s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.93) translateY(8px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 0.1s;
+  }
+}
+
+dialog.ios-calendar-dialog[open] {
+  display: block;
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.93) translateY(8px);
+    }
+  }
+}
+
+/* Form controls (iOS 16px+ min size to prevent auto-zoom & accessible validation) */
+.ios-input,
+.ios-select,
+.ios-textarea {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ios-separator);
+  background-color: var(--ios-card);
+  color: var(--ios-label);
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ios-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--ios-card-border);
+  background-color: var(--ios-elevated);
+  min-width: 0;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.ios-picker-card:focus-within {
+  border-color: var(--ios-blue);
+  background-color: var(--ios-card);
+}
+
+.ios-picker-input {
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label);
+  outline: none;
+}
+
+.ios-picker-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+.ios-picker-input::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+.ios-input:focus-visible,
+.ios-select:focus-visible,
+.ios-textarea:focus-visible {
+  outline: 2px solid var(--ios-blue);
+  outline-offset: 1px;
+}
+
+.ios-input:is(:user-invalid, .user-invalid-fallback),
+.ios-select:is(:user-invalid, .user-invalid-fallback),
+.ios-textarea:is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--ios-red);
+}
+
+.error-msg {
+  display: none;
+  color: var(--ios-red);
+  font-size: 0.8125rem;
+  margin-top: 4px;
+  align-items: center;
+  gap: 4px;
+}
+
+:is(:user-invalid, .user-invalid-fallback) + .error-msg {
+  display: flex;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Dark mode map tile tint so OSM maps blend nicely in iPhone dark mode */
+:root:has(> head > meta[name="color-scheme"][content="dark"]) .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:has(> head > meta[name="color-scheme"][content="light dark"]) .leaflet-tile-pane {
+    filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%);
+  }
+}
+
+.leaflet-container {
+  font-family: inherit;
+  z-index: 1;
+}
+
+/* Branded & Animated Vehicle Select (Progressive Enhancement) */
+@supports (appearance: base-select) {
+  .vehicle-select,
+  .vehicle-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .vehicle-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    max-width: 195px;
+    padding: 6px 12px;
+    border-radius: 9999px;
+    background-color: var(--ios-fill);
+    border: 1px solid var(--nav-border);
+    color: var(--ios-blue);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background-color 0.2s ease,
+      border-color 0.2s ease,
+      transform 0.15s ease;
+  }
+
+  .vehicle-select:hover {
+    background-color: var(--ios-fill-strong);
+  }
+
+  .vehicle-select:active {
+    transform: scale(0.97);
+  }
+
+  .vehicle-select:focus-visible {
+    outline: 2px solid var(--ios-blue);
+    outline-offset: 2px;
+  }
+
+  .vehicle-select-trigger {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .vehicle-select selectedcontent {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .vehicle-select selectedcontent .vehicle-opt-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: auto;
+    height: auto;
+    padding: 0;
+    background: transparent;
+    color: var(--ios-blue);
+  }
+
+  .vehicle-select selectedcontent .vehicle-opt-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 115px;
+    display: block;
+  }
+
+  .vehicle-select selectedcontent .vehicle-opt-meta {
+    display: none;
+  }
+
+  .vehicle-select::picker-icon {
+    color: var(--ios-blue);
+    flex-shrink: 0;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .vehicle-select:open::picker-icon {
+    transform: rotate(180deg);
+  }
+
+  .vehicle-select::picker(select) {
+    background-color: var(--ios-card);
+    color: var(--ios-label);
+    border: 1px solid var(--nav-border);
+    border-radius: 18px;
+    padding: 6px;
+    margin-top: 8px;
+    min-width: max(anchor-size(width), 236px);
+    max-width: min(300px, calc(100dvw - 32px));
+    position-area: block-end span-inline-start;
+    box-shadow: var(--nav-shadow);
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+    transform-origin: top right;
+    transition:
+      display 0.26s,
+      overlay 0.26s,
+      opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  .vehicle-select:open::picker(select) {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .vehicle-select:open::picker(select) {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.96);
+    }
+  }
+
+  .vehicle-select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .vehicle-select option:hover {
+    background-color: var(--ios-fill);
+  }
+
+  .vehicle-select option:checked {
+    background-color: var(--nav-active-bg);
+    color: var(--ios-blue);
+    font-weight: 600;
+  }
+
+  .vehicle-select option::checkmark {
+    color: var(--ios-blue);
+    font-weight: 700;
+    margin-inline-start: auto;
+    order: 2;
+  }
+
+  .vehicle-select option .vehicle-opt-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background-color: var(--ios-fill);
+    color: var(--ios-blue);
+  }
+
+  .vehicle-select option .vehicle-opt-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .vehicle-select option .vehicle-opt-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .vehicle-select option:checked .vehicle-opt-title {
+    font-weight: 700;
+  }
+
+  .vehicle-select option .vehicle-opt-meta {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ios-secondary);
+    line-height: 1.3;
+    margin-top: 1px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vehicle-select,
+    .vehicle-select::picker(select),
+    .vehicle-select::picker-icon,
+    .vehicle-select option {
+      transition: none !important;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .vehicle-select,
+    .vehicle-select::picker(select) {
+      border: 1px solid CanvasText;
+      box-shadow: none;
+    }
+    .vehicle-select option:checked {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+/* Branded & Animated Fuel Type Select inside forms */
+@supports (appearance: base-select) {
+  .fuel-select,
+  .fuel-select::picker(select) {
+    appearance: base-select;
+  }
+
+  .fuel-select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--ios-separator);
+    background-color: var(--ios-elevated);
+    color: var(--ios-label);
+    font: inherit;
+    cursor: pointer;
+    transition:
+      border-color 0.2s ease,
+      background-color 0.2s ease,
+      transform 0.14s ease;
+  }
+
+  .fuel-select:hover {
+    border-color: var(--nav-border);
+    background-color: var(--ios-card);
+  }
+
+  .fuel-select:active {
+    transform: scale(0.99);
+  }
+
+  .fuel-select:focus-visible {
+    outline: 2px solid var(--ios-blue);
+    outline-offset: 1px;
+  }
+
+  .fuel-select-trigger {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .fuel-select selectedcontent {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .fuel-select selectedcontent .fuel-opt-sub {
+    display: none;
+  }
+
+  .fuel-select::picker-icon {
+    color: var(--ios-secondary);
+    flex-shrink: 0;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s ease;
+  }
+
+  .fuel-select:open::picker-icon {
+    transform: rotate(180deg);
+    color: var(--ios-blue);
+  }
+
+  .fuel-select::picker(select) {
+    background-color: var(--ios-card);
+    color: var(--ios-label);
+    border: 1px solid var(--nav-border);
+    border-radius: 18px;
+    padding: 6px;
+    margin-block: 6px;
+    width: anchor-size(width);
+    max-height: 280px;
+    box-shadow: var(--nav-shadow);
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+    transform-origin: top center;
+    transition:
+      display 0.24s,
+      overlay 0.24s,
+      opacity 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+    transition-behavior: allow-discrete;
+  }
+
+  .fuel-select:open::picker(select) {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    .fuel-select:open::picker(select) {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+
+  .fuel-select option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+
+  .fuel-select option:hover {
+    background-color: var(--ios-fill);
+  }
+
+  .fuel-select option:checked {
+    background-color: var(--nav-active-bg);
+    color: var(--ios-blue);
+    font-weight: 600;
+  }
+
+  .fuel-select option::checkmark {
+    color: var(--ios-blue);
+    font-weight: 700;
+    margin-inline-start: auto;
+    order: 2;
+  }
+
+  .fuel-opt-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .fuel-opt-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .fuel-opt-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .fuel-opt-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ios-secondary);
+    line-height: 1.25;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fuel-select,
+    .fuel-select::picker(select),
+    .fuel-select::picker-icon,
+    .fuel-select option {
+      transition: none !important;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .fuel-select,
+    .fuel-select::picker(select) {
+      border: 1px solid CanvasText;
+      box-shadow: none;
+    }
+    .fuel-select option:checked {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}

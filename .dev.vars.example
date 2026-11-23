@@ -1,0 +1,8 @@
+# Salin file ini menjadi .dev.vars untuk pengembangan lokal (jangan commit .dev.vars ke Git)
+ENVIRONMENT=development
+ADMIN_PASSWORD=12345678
+AUTH_SECRET=sfsdfsdfsdfsdfsdfgsdfgsdfgsdfghg
+# Opsional: isi jika menggunakan Cloudflare Zero Trust Access
+# CF_ACCESS_TEAM_DOMAIN=timanda.cloudflareaccess.com
+# CF_ACCESS_AUD=audience-tag-dari-cloudflare-zero-trust
+# ALLOWED_EMAIL=emailanda@gmail.com

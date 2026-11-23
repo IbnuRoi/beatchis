@@ -1,0 +1,40 @@
+workflows:
+  beatchis-ios-ipa:
+    name: Beatchis iOS IPA Build
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      vars:
+        VITE_API_BASE_URL: "https://beatchis.beatchis.workers.dev"
+      node: 22
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Build web bundle
+        script: npm run build
+      - name: Add or sync iOS platform
+        script: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+      - name: Configure iOS location permissions
+        script: |
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationAlwaysAndWhenInUseUsageDescription 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string location" "$PLIST"
+      - name: Build unsigned IPA for sideloading (AltStore / Sideloadly / SideStore)
+        script: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO archive -archivePath build/App.xcarchive
+          mkdir -p build/Payload
+          cp -r build/App.xcarchive/Products/Applications/App.app build/Payload/
+          cd build && zip -r Beatchis-unsigned.ipa Payload
+    artifacts:
+      - ios/App/build/Beatchis-unsigned.ipa

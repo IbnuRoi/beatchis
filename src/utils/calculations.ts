@@ -1,0 +1,717 @@
+import polyline from '@mapbox/polyline';
+import type {
+  EfficiencyUnit,
+  ExpenseLog,
+  FuelLog,
+  GeoPoint,
+  TripRecord,
+  TripTelemetryPoint,
+  Vehicle,
+} from '../types/models';
+
+export interface ComputedFuelLog extends FuelLog {
+  tripDistanceKm: number | null;
+  kmPerLiter: number | null;
+  lPer100Km: number | null;
+  costPerKm: number | null;
+}
+
+export interface VehicleStatsSummary {
+  totalFuelCost: number;
+  totalOtherCost: number;
+  totalCost: number;
+  totalLiters: number;
+  totalDistanceKm: number;
+  avgKmPerLiter: number | null;
+  bestKmPerLiter: number | null;
+  worstKmPerLiter: number | null;
+  lastKmPerLiter: number | null;
+  avgPricePerLiter: number | null;
+  lastPricePerLiter: number | null;
+  costPerKmFuel: number | null;
+  costPerKmTotal: number | null;
+  currentOdometer: number;
+  tripsAddedToOdometerKm: number;
+  thisMonthFuelCost: number;
+  thisMonthOtherCost: number;
+  thisMonthDistanceKm: number;
+  fillUpCount: number;
+  tripCount: number;
+  totalTripDistanceKm: number;
+}
+
+export function formatIDR(amount: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(Math.round(amount));
+}
+
+export function formatIDRCompact(amount: number): string {
+  if (amount >= 1_000_000) {
+    return `Rp ${(amount / 1_000_000).toFixed(1).replace('.', ',')} jt`;
+  }
+  if (amount >= 1_000) {
+    return `Rp ${Math.round(amount / 1_000)} rb`;
+  }
+  return formatIDR(amount);
+}
+
+export function formatNumber(num: number, decimals = 1): string {
+  return new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(num);
+}
+
+export function formatEfficiency(
+  kmPerLiter: number | null,
+  unit: EfficiencyUnit
+): string {
+  if (kmPerLiter === null || !Number.isFinite(kmPerLiter) || kmPerLiter <= 0) {
+    return '—';
+  }
+  if (unit === 'L/100km') {
+    return `${formatNumber(100 / kmPerLiter, 1)} L/100km`;
+  }
+  return `${formatNumber(kmPerLiter, 2)} km/L`;
+}
+
+export function formatDateShort(iso: string): string {
+  const date = new Date(iso);
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function formatTimeShort(iso: string): string {
+  const date = new Date(iso);
+  return new Intl.DateTimeFormat('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+}
+
+export function formatMonthYear(iso: string): string {
+  const date = new Date(iso);
+  return new Intl.DateTimeFormat('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function formatDayHeader(iso: string): string {
+  const date = new Date(iso);
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+  }).format(date);
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return `${hrs}j ${String(mins).padStart(2, '0')}m`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatDurationHuman(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const mins = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  if (hrs > 0) {
+    return mins > 0 ? `${hrs}j ${mins}m` : `${hrs}j`;
+  }
+  if (mins > 0) {
+    return secs > 0 ? `${mins}m ${secs}d` : `${mins}m`;
+  }
+  return `${secs}d`;
+}
+
+/**
+ * Computes Fuelio-style consumption across Full Tank intervals.
+ * Partial fill-ups accumulate liters until the next Full Tank entry.
+ * Entries marked `isMissedPrevious` reset the interval baseline.
+ */
+export function computeFuelLogs(logs: FuelLog[]): ComputedFuelLog[] {
+  const asc = [...logs].sort((a, b) => {
+    if (a.odometer !== b.odometer) return a.odometer - b.odometer;
+    return new Date(a.date).getTime() - new Date(b.date).getTime();
+  });
+
+  const computedMap = new Map<string, ComputedFuelLog>();
+  let lastFullOdometer: number | null = null;
+  let accumulatedLiters = 0;
+  let accumulatedCost = 0;
+
+  for (let i = 0; i < asc.length; i++) {
+    const entry = asc[i];
+    const prev = i > 0 ? asc[i - 1] : null;
+    const tripDistanceKm =
+      prev && !entry.isMissedPrevious && entry.odometer >= prev.odometer
+        ? entry.odometer - prev.odometer
+        : null;
+
+    if (entry.isMissedPrevious) {
+      lastFullOdometer = entry.isFullTank ? entry.odometer : null;
+      accumulatedLiters = 0;
+      accumulatedCost = 0;
+      computedMap.set(entry.id, {
+        ...entry,
+        tripDistanceKm: null,
+        kmPerLiter: null,
+        lPer100Km: null,
+        costPerKm: null,
+      });
+      continue;
+    }
+
+    if (lastFullOdometer === null) {
+      if (entry.isFullTank) {
+        lastFullOdometer = entry.odometer;
+      }
+      accumulatedLiters = 0;
+      accumulatedCost = 0;
+      computedMap.set(entry.id, {
+        ...entry,
+        tripDistanceKm,
+        kmPerLiter: null,
+        lPer100Km: null,
+        costPerKm: null,
+      });
+      continue;
+    }
+
+    accumulatedLiters += entry.liters;
+    accumulatedCost += entry.totalCost;
+
+    if (entry.isFullTank && entry.odometer > lastFullOdometer && accumulatedLiters > 0) {
+      const spanKm = entry.odometer - lastFullOdometer;
+      const kmPerLiter = spanKm / accumulatedLiters;
+      const lPer100Km = 100 / kmPerLiter;
+      const costPerKm = accumulatedCost / spanKm;
+
+      computedMap.set(entry.id, {
+        ...entry,
+        tripDistanceKm,
+        kmPerLiter,
+        lPer100Km,
+        costPerKm,
+      });
+
+      lastFullOdometer = entry.odometer;
+      accumulatedLiters = 0;
+      accumulatedCost = 0;
+    } else {
+      computedMap.set(entry.id, {
+        ...entry,
+        tripDistanceKm,
+        kmPerLiter: null,
+        lPer100Km: null,
+        costPerKm: null,
+      });
+    }
+  }
+
+  // Return newest-first for timeline display
+  return [...asc]
+    .reverse()
+    .map((item) => computedMap.get(item.id)!);
+}
+
+export function computeVehicleStats(
+  vehicle: Vehicle | undefined,
+  fuelLogs: FuelLog[],
+  expenses: ExpenseLog[],
+  trips: TripRecord[]
+): VehicleStatsSummary {
+  const computed = computeFuelLogs(fuelLogs);
+  const now = new Date();
+  const thisMonth = now.getMonth();
+  const thisYear = now.getFullYear();
+
+  const totalFuelCost = computed.reduce((s, l) => s + l.totalCost, 0);
+  const totalOtherCost = expenses.reduce((s, e) => s + e.amount, 0);
+  const totalLiters = computed.reduce((s, l) => s + l.liters, 0);
+
+  const asc = [...computed].reverse();
+  const maxFuelOdo = asc.length ? asc[asc.length - 1].odometer : 0;
+  const maxExpenseOdo = expenses.reduce(
+    (max, e) => Math.max(max, e.odometer ?? 0),
+    0
+  );
+  const initialOdo = vehicle?.initialOdometer ?? (asc[0]?.odometer ?? 0);
+  const baseOdometer = Math.max(initialOdo, maxFuelOdo, maxExpenseOdo);
+
+  // Anchor timestamp of the latest recorded odometer (fuel log or expense)
+  let anchorTime = 0;
+  for (const log of asc) {
+    if (log.odometer >= baseOdometer) {
+      anchorTime = Math.max(anchorTime, new Date(log.date).getTime());
+    }
+  }
+  for (const exp of expenses) {
+    if ((exp.odometer ?? 0) >= baseOdometer) {
+      anchorTime = Math.max(anchorTime, new Date(exp.date).getTime());
+    }
+  }
+
+  // Auto-increment odometer using trips recorded after the latest odometer anchor
+  const tripsAfterAnchorKm = trips.reduce((sum, t) => {
+    const tripEndMs = new Date(t.endedAt || t.startedAt).getTime();
+    return tripEndMs > anchorTime ? sum + t.distanceKm : sum;
+  }, 0);
+
+  const currentOdometer = Math.round(baseOdometer + tripsAfterAnchorKm);
+  const totalDistanceKm = Math.max(
+    0,
+    Math.round((maxFuelOdo > 0 ? maxFuelOdo - initialOdo : 0) + tripsAfterAnchorKm)
+  );
+
+  const validEff = computed
+    .map((l) => l.kmPerLiter)
+    .filter((v): v is number => v !== null && v > 0 && Number.isFinite(v));
+
+  const avgKmPerLiter =
+    validEff.length > 0
+      ? validEff.reduce((a, b) => a + b, 0) / validEff.length
+      : null;
+  const bestKmPerLiter = validEff.length > 0 ? Math.max(...validEff) : null;
+  const worstKmPerLiter = validEff.length > 0 ? Math.min(...validEff) : null;
+  const lastKmPerLiter = validEff.length > 0 ? validEff[0] : null;
+
+  const avgPricePerLiter =
+    totalLiters > 0 ? totalFuelCost / totalLiters : null;
+  const lastPricePerLiter =
+    computed.length > 0 ? computed[0].pricePerLiter : null;
+
+  const costPerKmFuel =
+    totalDistanceKm > 0 ? totalFuelCost / totalDistanceKm : null;
+  const costPerKmTotal =
+    totalDistanceKm > 0 ? (totalFuelCost + totalOtherCost) / totalDistanceKm : null;
+
+  const thisMonthFuelLogs = computed.filter((l) => {
+    const d = new Date(l.date);
+    return d.getMonth() === thisMonth && d.getFullYear() === thisYear;
+  });
+  const thisMonthFuelCost = thisMonthFuelLogs.reduce((s, l) => s + l.totalCost, 0);
+  const thisMonthDistanceKm = thisMonthFuelLogs.reduce(
+    (s, l) => s + (l.tripDistanceKm ?? 0),
+    0
+  );
+  const thisMonthOtherCost = expenses
+    .filter((e) => {
+      const d = new Date(e.date);
+      return d.getMonth() === thisMonth && d.getFullYear() === thisYear;
+    })
+    .reduce((s, e) => s + e.amount, 0);
+
+  const totalTripDistanceKm = trips.reduce((s, t) => s + t.distanceKm, 0);
+
+  return {
+    totalFuelCost,
+    totalOtherCost,
+    totalCost: totalFuelCost + totalOtherCost,
+    totalLiters,
+    totalDistanceKm,
+    avgKmPerLiter,
+    bestKmPerLiter,
+    worstKmPerLiter,
+    lastKmPerLiter,
+    avgPricePerLiter,
+    lastPricePerLiter,
+    costPerKmFuel,
+    costPerKmTotal,
+    currentOdometer,
+    tripsAddedToOdometerKm: Number(tripsAfterAnchorKm.toFixed(1)),
+    thisMonthFuelCost,
+    thisMonthOtherCost,
+    thisMonthDistanceKm,
+    fillUpCount: computed.length,
+    tripCount: trips.length,
+    totalTripDistanceKm,
+  };
+}
+
+export function haversineKm(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function encodeGeoPoints(points: GeoPoint[]): string {
+  if (points.length === 0) return '';
+  return polyline.encode(points.map((p) => [p.lat, p.lng]));
+}
+
+export function decodePolyline(encoded: string): [number, number][] {
+  if (!encoded) return [];
+  return polyline.decode(encoded);
+}
+
+export interface MonthlyBucket {
+  key: string;
+  label: string;
+  fuelCost: number;
+  otherCost: number;
+  liters: number;
+  distanceKm: number;
+}
+
+export function computeMonthlyBuckets(
+  fuelLogs: FuelLog[],
+  expenses: ExpenseLog[],
+  monthsCount = 6
+): MonthlyBucket[] {
+  const computed = computeFuelLogs(fuelLogs);
+  const now = new Date();
+  const buckets: MonthlyBucket[] = [];
+  const map = new Map<string, MonthlyBucket>();
+
+  for (let i = monthsCount - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const label = new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(d);
+    const bucket: MonthlyBucket = {
+      key,
+      label,
+      fuelCost: 0,
+      otherCost: 0,
+      liters: 0,
+      distanceKm: 0,
+    };
+    buckets.push(bucket);
+    map.set(key, bucket);
+  }
+
+  for (const log of computed) {
+    const d = new Date(log.date);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const b = map.get(key);
+    if (b) {
+      b.fuelCost += log.totalCost;
+      b.liters += log.liters;
+      b.distanceKm += log.tripDistanceKm ?? 0;
+    }
+  }
+
+  for (const exp of expenses) {
+    const d = new Date(exp.date);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const b = map.get(key);
+    if (b) {
+      b.otherCost += exp.amount;
+    }
+  }
+
+  return buckets;
+}
+
+export function exportLogsToCSV(
+  vehicles: Vehicle[],
+  fuelLogs: FuelLog[],
+  expenses: ExpenseLog[],
+  trips: TripRecord[]
+): string {
+  const vehicleMap = new Map(vehicles.map((v) => [v.id, v.name]));
+  const lines: string[] = [
+    'Tipe,Kendaraan,Tanggal,Judul/SPBU,Odometer(km),Liter,Harga/Liter,Total(IDR),FullTank,JarakTrip(km),Catatan',
+  ];
+
+  const escapeCsv = (val: string | number | boolean | undefined) => {
+    const s = String(val ?? '');
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+
+  for (const f of fuelLogs) {
+    lines.push(
+      [
+        'BBM',
+        vehicleMap.get(f.vehicleId) ?? f.vehicleId,
+        f.date,
+        f.stationName || f.fuelType,
+        f.odometer,
+        f.liters,
+        f.pricePerLiter,
+        f.totalCost,
+        f.isFullTank ? 'Ya' : 'Tidak',
+        '',
+        f.notes ?? '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  }
+
+  for (const e of expenses) {
+    lines.push(
+      [
+        `Biaya:${e.category}`,
+        vehicleMap.get(e.vehicleId) ?? e.vehicleId,
+        e.date,
+        e.title,
+        e.odometer ?? '',
+        '',
+        '',
+        e.amount,
+        '',
+        '',
+        e.notes ?? '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  }
+
+  for (const t of trips) {
+    lines.push(
+      [
+        `Trip:${t.category}`,
+        vehicleMap.get(t.vehicleId) ?? t.vehicleId,
+        t.startedAt,
+        t.title,
+        '',
+        t.estimatedFuelLiters.toFixed(2),
+        '',
+        Math.round(t.estimatedCost),
+        '',
+        t.distanceKm.toFixed(2),
+        t.notes ?? '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  }
+
+  return lines.join('\n');
+}
+
+export type SpeedZoneId = 'stopped' | 'city' | 'road' | 'highway';
+
+export interface SpeedZoneBreakdown {
+  id: SpeedZoneId;
+  label: string;
+  rangeLabel: string;
+  color: string;
+  durationSec: number;
+  distanceKm: number;
+  pct: number;
+}
+
+export interface SpeedProfileSummary {
+  totalSec: number;
+  totalKm: number;
+  stoppedCount: number;
+  zones: SpeedZoneBreakdown[];
+}
+
+export function classifySpeedZone(speedKmh: number): SpeedZoneId {
+  if (speedKmh < 3) return 'stopped';
+  if (speedKmh <= 50) return 'city';
+  if (speedKmh <= 90) return 'road';
+  return 'highway';
+}
+
+export function getSpeedZoneColor(speedKmh: number): string {
+  switch (classifySpeedZone(speedKmh)) {
+    case 'stopped':
+      return '#94a3b8';
+    case 'city':
+      return '#10b981';
+    case 'road':
+      return '#3b82f6';
+    case 'highway':
+      return '#6366f1';
+  }
+}
+
+export function buildTripTelemetry(
+  points: GeoPoint[],
+  startedAtMs: number
+): TripTelemetryPoint[] {
+  if (points.length === 0) return [];
+
+  const raw: TripTelemetryPoint[] = [];
+  let cumDistKm = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const prev = i > 0 ? points[i - 1] : null;
+    let speedKmh =
+      typeof p.speed === 'number' && p.speed >= 0 ? p.speed * 3.6 : 0;
+
+    if (prev) {
+      const segKm = haversineKm(prev.lat, prev.lng, p.lat, p.lng);
+      cumDistKm += segKm;
+      if (p.speed === null || p.speed === undefined || p.speed < 0) {
+        const dtHours = Math.max(0.0001, (p.timestamp - prev.timestamp) / 3600_000);
+        speedKmh = Math.min(180, segKm / dtHours);
+      }
+    }
+
+    const elapsedSec = Math.max(0, Math.round((p.timestamp - startedAtMs) / 1000));
+    const altM =
+      typeof p.altitude === 'number' && Number.isFinite(p.altitude)
+        ? Math.round(p.altitude)
+        : null;
+
+    raw.push([
+      elapsedSec,
+      Number(cumDistKm.toFixed(2)),
+      Number(speedKmh.toFixed(1)),
+      altM,
+    ]);
+  }
+
+  // Downsample to <= 320 samples to keep D1 JSON compact
+  const maxSamples = 320;
+  if (raw.length <= maxSamples) return raw;
+
+  const step = (raw.length - 1) / (maxSamples - 1);
+  const sampled: TripTelemetryPoint[] = [];
+  for (let i = 0; i < maxSamples - 1; i++) {
+    sampled.push(raw[Math.round(i * step)]);
+  }
+  sampled.push(raw[raw.length - 1]);
+  return sampled;
+}
+
+export function computeSpeedProfile(
+  telemetry: TripTelemetryPoint[]
+): SpeedProfileSummary {
+  const durations: Record<SpeedZoneId, number> = {
+    stopped: 0,
+    city: 0,
+    road: 0,
+    highway: 0,
+  };
+  const distances: Record<SpeedZoneId, number> = {
+    stopped: 0,
+    city: 0,
+    road: 0,
+    highway: 0,
+  };
+  let stoppedCount = 0;
+  let wasStopped = false;
+
+  for (let i = 1; i < telemetry.length; i++) {
+    const prev = telemetry[i - 1];
+    const curr = telemetry[i];
+    const dt = Math.max(0, curr[0] - prev[0]);
+    const dd = Math.max(0, curr[1] - prev[1]);
+    const avgSpd = (prev[2] + curr[2]) / 2;
+    const zone = classifySpeedZone(avgSpd);
+
+    durations[zone] += dt;
+    distances[zone] += dd;
+
+    if (zone === 'stopped') {
+      if (!wasStopped) {
+        stoppedCount += 1;
+        wasStopped = true;
+      }
+    } else {
+      wasStopped = false;
+    }
+  }
+
+  const totalSec =
+    durations.stopped + durations.city + durations.road + durations.highway;
+  const totalKm =
+    distances.stopped + distances.city + distances.road + distances.highway;
+  const safeTotal = Math.max(1, totalSec);
+
+  const zones: SpeedZoneBreakdown[] = [
+    {
+      id: 'stopped',
+      label: 'Berhenti',
+      rangeLabel: '< 3 km/j',
+      color: '#94a3b8',
+      durationSec: durations.stopped,
+      distanceKm: Number(distances.stopped.toFixed(1)),
+      pct: (durations.stopped / safeTotal) * 100,
+    },
+    {
+      id: 'city',
+      label: 'Dalam Kota',
+      rangeLabel: 'Sampai 50 km/j',
+      color: '#10b981',
+      durationSec: durations.city,
+      distanceKm: Number(distances.city.toFixed(1)),
+      pct: (durations.city / safeTotal) * 100,
+    },
+    {
+      id: 'road',
+      label: 'Jalan Raya',
+      rangeLabel: '50–90 km/j',
+      color: '#3b82f6',
+      durationSec: durations.road,
+      distanceKm: Number(distances.road.toFixed(1)),
+      pct: (durations.road / safeTotal) * 100,
+    },
+    {
+      id: 'highway',
+      label: 'Jalan Tol',
+      rangeLabel: '> 90 km/j',
+      color: '#6366f1',
+      durationSec: durations.highway,
+      distanceKm: Number(distances.highway.toFixed(1)),
+      pct: (durations.highway / safeTotal) * 100,
+    },
+  ];
+
+  return {
+    totalSec,
+    totalKm: Number(totalKm.toFixed(1)),
+    stoppedCount,
+    zones,
+  };
+}
+
+export function buildColoredRouteSegments(
+  coords: [number, number][],
+  telemetry?: TripTelemetryPoint[]
+): { coords: [number, number][]; color: string }[] {
+  if (coords.length < 2 || !telemetry || telemetry.length < 2) return [];
+
+  const segments: { coords: [number, number][]; color: string }[] = [];
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const ratio = i / Math.max(1, coords.length - 1);
+    const tIdx = Math.min(
+      telemetry.length - 1,
+      Math.round(ratio * (telemetry.length - 1))
+    );
+    const color = getSpeedZoneColor(telemetry[tIdx][2]);
+    const lastSeg = segments[segments.length - 1];
+    if (lastSeg && lastSeg.color === color) {
+      lastSeg.coords.push(coords[i + 1]);
+    } else {
+      segments.push({ coords: [coords[i], coords[i + 1]], color });
+    }
+  }
+
+  return segments;
+}

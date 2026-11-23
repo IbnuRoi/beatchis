@@ -1,0 +1,309 @@
+import { useState } from 'react';
+import { AddExpenseSheet } from './components/AddExpenseSheet';
+import { AddFuelSheet } from './components/AddFuelSheet';
+import { AuthGate } from './components/AuthGate';
+import { FuelPricesSheet } from './components/FuelPricesSheet';
+import { LiveTripBanner } from './components/LiveTripBanner';
+import { ReminderSheet } from './components/ReminderSheet';
+import { TabBar } from './components/TabBar';
+import { VehicleSheet } from './components/VehicleSheet';
+import { useFuelioStore } from './hooks/useFuelioStore';
+import { useGeoTrip } from './hooks/useGeoTrip';
+import { useTheme } from './hooks/useTheme';
+import { getFuelPrice } from './utils/fuelPrices';
+import type {
+  AppTab,
+  ExpenseLog,
+  FuelLog,
+  Reminder,
+  Vehicle,
+} from './types/models';
+import { DashboardView } from './views/DashboardView';
+import { FuelLogView } from './views/FuelLogView';
+import { MoreAndSettingsView } from './views/MoreAndSettingsView';
+import { StatsView } from './views/StatsView';
+import { TripTrackerView } from './views/TripTrackerView';
+
+export function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const store = useFuelioStore();
+  const theme = useTheme();
+
+  const fallbackFuelPrice = store.activeVehicle
+    ? getFuelPrice(store.activeVehicle.fuelType, store.settings.fuelPrices)
+    : null;
+  const effectivePricePerLiter = store.stats.lastPricePerLiter ?? fallbackFuelPrice;
+
+  const geoTrip = useGeoTrip({
+    activeVehicleId: store.activeVehicle?.id ?? null,
+    avgKmPerLiter: store.stats.avgKmPerLiter,
+    lastPricePerLiter: effectivePricePerLiter,
+    initialActiveTrip: store.initialActiveTrip,
+    onPersistActiveTrip: store.persistActiveTrip,
+    onCompleteTrip: store.upsertTrip,
+  });
+
+  // Modal Sheets state
+  const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
+  const [editingFuel, setEditingFuel] = useState<FuelLog | null>(null);
+  const [fuelPricesSheetOpen, setFuelPricesSheetOpen] = useState(false);
+
+  const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<ExpenseLog | null>(null);
+
+  const [vehicleSheetOpen, setVehicleSheetOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
+
+  const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
+  const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
+
+  if (store.loading || !store.auth.checked) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center">
+        <div className="text-center space-y-2">
+          <div
+            className="w-10 h-10 rounded-full border-3 border-t-transparent animate-spin mx-auto"
+            style={{ borderColor: 'var(--ios-blue)', borderTopColor: 'transparent' }}
+          />
+          <p className="text-[14px]" style={{ color: 'var(--ios-secondary)' }}>
+            Memuat Beatchis...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!store.auth.authenticated) {
+    return (
+      <AuthGate
+        configured={store.auth.configured}
+        isOnline={store.isOnline}
+        onLogin={store.login}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-dvh pb-[108px] safe-top">
+      {geoTrip.activeTrip && (
+        <LiveTripBanner
+          activeTrip={geoTrip.activeTrip}
+          elapsedSec={geoTrip.elapsedSec}
+          estCost={geoTrip.estCost}
+          onOpenTripTab={() => setActiveTab('trips')}
+          onTogglePause={() => {
+            if (geoTrip.activeTrip?.status === 'recording') {
+              void geoTrip.pauseTrip();
+            } else {
+              void geoTrip.resumeTrip();
+            }
+          }}
+        />
+      )}
+
+      <main className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto px-3.5 sm:px-5 pt-3">
+        <div key={activeTab} className="page-transition">
+          {activeTab === 'dashboard' && (
+          <DashboardView
+            vehicles={store.vehicles}
+            activeVehicle={store.activeVehicle}
+            stats={store.stats}
+            efficiencyUnit={store.settings.efficiencyUnit}
+            recentFuelLogs={store.computedFuelLogs}
+            recentTrips={store.vehicleTrips}
+            reminders={store.vehicleReminders}
+            recentExpenses={store.vehicleExpenses}
+            onSelectVehicle={(id) => void store.selectVehicle(id)}
+            onAddFuel={() => {
+              setEditingFuel(null);
+              setFuelSheetOpen(true);
+            }}
+            onAddExpense={() => {
+              setEditingExpense(null);
+              setExpenseSheetOpen(true);
+            }}
+            onOpenTrips={() => setActiveTab('trips')}
+            onNavigateTab={setActiveTab}
+            onEditFuel={(log) => {
+              setEditingFuel(log);
+              setFuelSheetOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'fuel' && (
+          <FuelLogView
+            logs={store.computedFuelLogs}
+            efficiencyUnit={store.settings.efficiencyUnit}
+            onAdd={() => {
+              setEditingFuel(null);
+              setFuelSheetOpen(true);
+            }}
+            onEdit={(log) => {
+              setEditingFuel(log);
+              setFuelSheetOpen(true);
+            }}
+          />
+        )}
+
+        {activeTab === 'trips' && (
+          <TripTrackerView
+            activeTrip={geoTrip.activeTrip}
+            elapsedSec={geoTrip.elapsedSec}
+            gpsError={geoTrip.gpsError}
+            gpsAccuracy={geoTrip.gpsAccuracy}
+            wakeLockActive={geoTrip.wakeLockActive}
+            screenMode={geoTrip.screenMode}
+            estFuelLiters={geoTrip.estFuelLiters}
+            estCost={geoTrip.estCost}
+            trips={store.vehicleTrips}
+            fuelStations={store.vehicleFuelLogs}
+            avgKmPerLiter={store.stats.avgKmPerLiter}
+            lastPricePerLiter={effectivePricePerLiter}
+            onChangeScreenMode={geoTrip.setScreenMode}
+            onStartTrip={geoTrip.startTrip}
+            onPauseTrip={geoTrip.pauseTrip}
+            onResumeTrip={geoTrip.resumeTrip}
+            onStopAndSaveTrip={geoTrip.stopAndSaveTrip}
+            onDiscardTrip={geoTrip.discardTrip}
+            onSimulateMove={geoTrip.simulateDemoMovement}
+            onUpdateTrip={store.upsertTrip}
+            onDeleteTrip={store.removeTrip}
+            onOpenStats={() => setActiveTab('stats')}
+          />
+        )}
+
+        {activeTab === 'stats' && (
+          <StatsView
+            stats={store.stats}
+            computedFuelLogs={store.computedFuelLogs}
+            rawFuelLogs={store.vehicleFuelLogs}
+            expenses={store.vehicleExpenses}
+            efficiencyUnit={store.settings.efficiencyUnit}
+          />
+        )}
+
+        {activeTab === 'more' && (
+          <MoreAndSettingsView
+            vehicles={store.vehicles}
+            activeVehicle={store.activeVehicle}
+            expenses={store.vehicleExpenses}
+            reminders={store.vehicleReminders}
+            allFuelLogs={store.fuelLogs}
+            allExpenses={store.expenses}
+            allTrips={store.trips}
+            allReminders={store.reminders}
+            currentOdometer={store.stats.currentOdometer}
+            settings={store.settings}
+            themePref={theme.preference}
+            systemTheme={theme.systemTheme}
+            auth={store.auth}
+            isOnline={store.isOnline}
+            isSyncing={store.isSyncing}
+            pendingSyncCount={store.pendingSyncCount}
+            cloudError={store.cloudError}
+            onChangeTheme={theme.setPreference}
+            onSelectVehicle={(id) => void store.selectVehicle(id)}
+            onAddVehicle={() => {
+              setEditingVehicle(null);
+              setVehicleSheetOpen(true);
+            }}
+            onEditVehicle={(v) => {
+              setEditingVehicle(v);
+              setVehicleSheetOpen(true);
+            }}
+            onAddExpense={() => {
+              setEditingExpense(null);
+              setExpenseSheetOpen(true);
+            }}
+            onEditExpense={(exp) => {
+              setEditingExpense(exp);
+              setExpenseSheetOpen(true);
+            }}
+            onAddReminder={() => {
+              setEditingReminder(null);
+              setReminderSheetOpen(true);
+            }}
+            onEditReminder={(rem) => {
+              setEditingReminder(rem);
+              setReminderSheetOpen(true);
+            }}
+            onToggleReminderDone={async (rem) => {
+              await store.upsertReminder({
+                ...rem,
+                isCompleted: !rem.isCompleted,
+                updatedAt: new Date().toISOString(),
+              });
+            }}
+            onUpdateSettings={store.updateSettings}
+            onOpenFuelPrices={() => setFuelPricesSheetOpen(true)}
+            onSyncNow={store.syncNow}
+            onLogout={store.logout}
+            onImportJson={store.importSnapshot}
+            onLoadSampleData={store.loadSampleData}
+            onWipeAllData={store.wipeAllData}
+          />
+        )}
+        </div>
+      </main>
+
+      <TabBar
+        activeTab={activeTab}
+        onSelect={setActiveTab}
+        hasActiveTrip={Boolean(geoTrip.activeTrip)}
+      />
+
+      {/* iOS Modal Sheets */}
+      <AddFuelSheet
+        open={fuelSheetOpen}
+        onClose={() => setFuelSheetOpen(false)}
+        vehicle={store.activeVehicle}
+        lastOdometer={store.stats.currentOdometer}
+        tripsAddedKm={store.stats.tripsAddedToOdometerKm}
+        fuelPrices={store.settings.fuelPrices}
+        editingLog={editingFuel}
+        onOpenFuelPrices={() => setFuelPricesSheetOpen(true)}
+        onSave={store.upsertFuelLog}
+        onDelete={store.removeFuelLog}
+      />
+
+      <FuelPricesSheet
+        open={fuelPricesSheetOpen}
+        onClose={() => setFuelPricesSheetOpen(false)}
+        fuelPrices={store.settings.fuelPrices}
+        onSavePrices={(prices) => store.updateSettings({ fuelPrices: prices })}
+      />
+
+      <AddExpenseSheet
+        open={expenseSheetOpen}
+        onClose={() => setExpenseSheetOpen(false)}
+        vehicle={store.activeVehicle}
+        lastOdometer={store.stats.currentOdometer}
+        editingExpense={editingExpense}
+        onSave={store.upsertExpense}
+        onDelete={store.removeExpense}
+      />
+
+      <VehicleSheet
+        open={vehicleSheetOpen}
+        onClose={() => setVehicleSheetOpen(false)}
+        editingVehicle={editingVehicle}
+        canDelete={store.vehicles.length > 1}
+        onSave={store.upsertVehicle}
+        onDelete={store.removeVehicle}
+      />
+
+      <ReminderSheet
+        open={reminderSheetOpen}
+        onClose={() => setReminderSheetOpen(false)}
+        vehicle={store.activeVehicle}
+        currentOdometer={store.stats.currentOdometer}
+        editingReminder={editingReminder}
+        onSave={store.upsertReminder}
+        onDelete={store.removeReminder}
+      />
+    </div>
+  );
+}
+
+export default App;

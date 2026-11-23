@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.dev.vars
+.wrangler/
+tsconfig.tsbuildinfo
+.DS_Store
+ios/App/Pods/
+ios/App/build/

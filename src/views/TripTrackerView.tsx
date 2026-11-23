@@ -1,0 +1,998 @@
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Calendar,
+  Check,
+  ChevronRight,
+  Lock,
+  MapPin,
+  Moon,
+  Navigation,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Smartphone,
+  Sun,
+  Tag,
+  Unlock,
+  X,
+} from 'lucide-react';
+import type { TripScreenMode } from '../hooks/useGeoTrip';
+import type {
+  ActiveTripState,
+  FuelLog,
+  TripCategory,
+  TripRecord,
+} from '../types/models';
+import {
+  formatDayHeader,
+  formatDuration,
+  formatDurationHuman,
+  formatIDR,
+  formatMonthYear,
+  formatNumber,
+  formatTimeShort,
+} from '../utils/calculations';
+import {
+  formatCoordFallback,
+  reverseGeocodeStreet,
+  suggestTripTitle,
+} from '../utils/geocoding';
+import { IosSheetDialog } from '../components/IosSheetDialog';
+import { TripDetailView } from '../components/TripDetailView';
+
+interface TripTrackerViewProps {
+  activeTrip: ActiveTripState | null;
+  elapsedSec: number;
+  gpsError: string | null;
+  gpsAccuracy: number | null;
+  wakeLockActive: boolean;
+  screenMode: TripScreenMode;
+  estFuelLiters: number;
+  estCost: number;
+  trips: TripRecord[];
+  fuelStations: FuelLog[];
+  avgKmPerLiter: number | null;
+  lastPricePerLiter: number | null;
+  onChangeScreenMode: (mode: TripScreenMode) => Promise<void>;
+  onStartTrip: (
+    title: string,
+    category: TripCategory,
+    initialPosition?: { lat: number; lng: number; address?: string }
+  ) => Promise<void>;
+  onPauseTrip: () => Promise<void>;
+  onResumeTrip: () => Promise<void>;
+  onStopAndSaveTrip: (
+    overrideTitle?: string,
+    notes?: string,
+    overrideDistanceKm?: number
+  ) => Promise<TripRecord | undefined>;
+  onDiscardTrip: () => Promise<void>;
+  onSimulateMove: () => Promise<void>;
+  onUpdateTrip: (trip: TripRecord) => Promise<void>;
+  onDeleteTrip: (id: string) => Promise<void>;
+  onOpenStats: () => void;
+}
+
+const CATEGORIES: TripCategory[] = ['Pribadi', 'Kerja', 'Touring', 'Keluarga'];
+
+const SCREEN_MODES: {
+  id: TripScreenMode;
+  label: string;
+  desc: string;
+  icon: typeof Moon;
+}[] = [
+  {
+    id: 'allow-off',
+    label: 'Layar Boleh Mati',
+    desc: 'Paling dingin di kantong. Matikan layar HP dengan tombol power; durasi tetap akurat & jarak dihitung saat layar dibuka lagi.',
+    icon: Moon,
+  },
+  {
+    id: 'oled-pocket',
+    label: 'Layar Hitam OLED',
+    desc: 'Layar gelap #000000 + kunci sentuh saku agar OS tetap merekam tikungan GPS terus-menerus tanpa panas berlebih.',
+    icon: Smartphone,
+  },
+  {
+    id: 'keep-awake',
+    label: 'Layar Tetap Nyala',
+    desc: 'Untuk HP yang dipasang di holder stang atau dashboard.',
+    icon: Sun,
+  },
+];
+
+export function TripTrackerView({
+  activeTrip,
+  elapsedSec,
+  gpsError,
+  gpsAccuracy,
+  wakeLockActive,
+  screenMode,
+  estFuelLiters,
+  estCost,
+  trips,
+  fuelStations,
+  avgKmPerLiter,
+  lastPricePerLiter,
+  onChangeScreenMode,
+  onStartTrip,
+  onPauseTrip,
+  onResumeTrip,
+  onStopAndSaveTrip,
+  onDiscardTrip,
+  onSimulateMove,
+  onUpdateTrip,
+  onDeleteTrip,
+  onOpenStats,
+}: TripTrackerViewProps) {
+  const startFormId = useId();
+  const saveFormId = useId();
+
+  // Detail view vs List view
+  const [detailTripId, setDetailTripId] = useState<string | null>(null);
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly'>('all');
+
+  // Start Trip Modal + auto-geocoding current road
+  const [startModalOpen, setStartModalOpen] = useState(false);
+  const [titleInput, setTitleInput] = useState('');
+  const [categoryInput, setCategoryInput] = useState<TripCategory>('Pribadi');
+  const [detectingLoc, setDetectingLoc] = useState(false);
+  const [detectedPos, setDetectedPos] = useState<{
+    lat: number;
+    lng: number;
+    address: string;
+  } | null>(null);
+  const [locHint, setLocHint] = useState<string | null>(null);
+  const [startingTrip, setStartingTrip] = useState(false);
+
+  // Screen mode settings sheet
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // OLED pocket shield state
+  const [pocketShieldOpen, setPocketShieldOpen] = useState(false);
+  const [unlockProgress, setUnlockProgress] = useState(0);
+  const unlockTimerRef = useRef<number | null>(null);
+
+  // Save & distance correction modal
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [saveTitle, setSaveTitle] = useState('');
+  const [saveDistance, setSaveDistance] = useState('');
+  const [saveNotes, setSaveNotes] = useState('');
+  const [savingTrip, setSavingTrip] = useState(false);
+
+  const detailTrip = useMemo(
+    () => (detailTripId ? trips.find((t) => t.id === detailTripId) ?? null : null),
+    [detailTripId, trips]
+  );
+
+  const filteredTrips = useMemo(() => {
+    if (periodFilter === 'all') return trips;
+    const weekAgo = Date.now() - 7 * 86400_000;
+    return trips.filter((t) => new Date(t.startedAt).getTime() >= weekAgo);
+  }, [trips, periodFilter]);
+
+  const summary = useMemo(() => {
+    const totalDist = filteredTrips.reduce((s, t) => s + t.distanceKm, 0);
+    const totalSec = filteredTrips.reduce((s, t) => s + t.durationSec, 0);
+    const avgSpd = totalSec > 0 ? Math.round((totalDist / totalSec) * 3600) : 0;
+    return {
+      totalDist,
+      totalSec,
+      avgSpd,
+      count: filteredTrips.length,
+    };
+  }, [filteredTrips]);
+
+  // Group trips by Month -> Day (matching Screenshot 1)
+  const groupedByMonth = useMemo(() => {
+    const monthMap = new Map<
+      string,
+      { dayKey: string; dayLabel: string; items: TripRecord[] }[]
+    >();
+
+    for (const trip of filteredTrips) {
+      const monthLabel = formatMonthYear(trip.startedAt);
+      const dayKey = new Date(trip.startedAt).toISOString().slice(0, 10);
+      const dayLabel = formatDayHeader(trip.startedAt);
+
+      let days = monthMap.get(monthLabel);
+      if (!days) {
+        days = [];
+        monthMap.set(monthLabel, days);
+      }
+
+      let dayBucket = days.find((d) => d.dayKey === dayKey);
+      if (!dayBucket) {
+        dayBucket = { dayKey, dayLabel, items: [] };
+        days.push(dayBucket);
+      }
+      dayBucket.items.push(trip);
+    }
+
+    return Array.from(monthMap.entries());
+  }, [filteredTrips]);
+
+  const detectCurrentRoad = () => {
+    if (!('geolocation' in navigator)) {
+      setLocHint('Browser tidak mendukung GPS.');
+      return;
+    }
+    setDetectingLoc(true);
+    setLocHint(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const address = await reverseGeocodeStreet(lat, lng);
+        setDetectedPos({ lat, lng, address });
+        setDetectingLoc(false);
+      },
+      () => {
+        setDetectingLoc(false);
+        setLocHint('GPS belum terkunci. Anda tetap bisa mulai dan GPS akan menyusul.');
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 }
+    );
+  };
+
+  const openStartModal = () => {
+    setTitleInput(suggestTripTitle());
+    setDetectedPos(null);
+    setStartModalOpen(true);
+    detectCurrentRoad();
+  };
+
+  const handleStartFromModal = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setStartingTrip(true);
+    try {
+      await onStartTrip(
+        titleInput.trim() || suggestTripTitle(),
+        categoryInput,
+        detectedPos ?? undefined
+      );
+      setStartModalOpen(false);
+      if (screenMode === 'oled-pocket') {
+        setPocketShieldOpen(true);
+      }
+    } finally {
+      setStartingTrip(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!activeTrip || activeTrip.status !== 'recording' || screenMode !== 'oled-pocket') {
+      setPocketShieldOpen(false);
+    }
+  }, [activeTrip, screenMode]);
+
+  useEffect(() => {
+    return () => {
+      if (unlockTimerRef.current !== null) {
+        window.clearInterval(unlockTimerRef.current);
+      }
+    };
+  }, []);
+
+  const startUnlockHold = () => {
+    if (unlockTimerRef.current !== null) return;
+    const started = Date.now();
+    const holdMs = 1000;
+    unlockTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, ((Date.now() - started) / holdMs) * 100);
+      setUnlockProgress(pct);
+      if (pct >= 100) {
+        if (unlockTimerRef.current !== null) {
+          window.clearInterval(unlockTimerRef.current);
+          unlockTimerRef.current = null;
+        }
+        setUnlockProgress(0);
+        setPocketShieldOpen(false);
+      }
+    }, 30);
+  };
+
+  const cancelUnlockHold = () => {
+    if (unlockTimerRef.current !== null) {
+      window.clearInterval(unlockTimerRef.current);
+      unlockTimerRef.current = null;
+    }
+    setUnlockProgress(0);
+  };
+
+  const openSaveDialog = () => {
+    if (!activeTrip) return;
+    setSaveTitle(activeTrip.title);
+    setSaveDistance(activeTrip.distanceKm.toFixed(2));
+    setSaveNotes('');
+    setSaveDialogOpen(true);
+  };
+
+  const handleConfirmSave = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSavingTrip(true);
+    try {
+      const parsedDist = parseFloat(saveDistance);
+      const saved = await onStopAndSaveTrip(
+        saveTitle,
+        saveNotes,
+        Number.isFinite(parsedDist) && parsedDist >= 0 ? parsedDist : undefined
+      );
+      setSaveDialogOpen(false);
+      if (saved) {
+        setDetailTripId(saved.id);
+      }
+    } finally {
+      setSavingTrip(false);
+    }
+  };
+
+  if (detailTrip) {
+    return (
+      <TripDetailView
+        trip={detailTrip}
+        fuelStations={fuelStations}
+        avgKmPerLiter={avgKmPerLiter}
+        lastPricePerLiter={lastPricePerLiter}
+        onBack={() => setDetailTripId(null)}
+        onUpdateTrip={onUpdateTrip}
+        onDeleteTrip={onDeleteTrip}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Top Bar matching Screenshot 1 */}
+      <header className="flex items-center justify-between gap-2 pt-1">
+        <div className="min-w-0">
+          <p className="text-[12px] font-medium uppercase tracking-wide truncate" style={{ color: 'var(--ios-secondary)' }}>
+            Beatchis GPS
+          </p>
+          <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight leading-tight">
+            Trip Log
+          </h1>
+        </div>
+
+        <div className="ios-card rounded-full px-1.5 py-1 flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Pengaturan mode layar trip"
+            className="w-9 h-9 rounded-full flex items-center justify-center active:opacity-70"
+            style={{ color: 'var(--ios-blue)' }}
+          >
+            <Settings2 size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (activeTrip) {
+                openSaveDialog();
+              } else {
+                openStartModal();
+              }
+            }}
+            aria-label={activeTrip ? 'Simpan trip aktif' : 'Mulai trip baru'}
+            className="w-9 h-9 rounded-full flex items-center justify-center active:opacity-70"
+            style={{ color: activeTrip ? 'var(--ios-green)' : 'var(--ios-blue)' }}
+          >
+            {activeTrip ? <Check size={19} strokeWidth={2.4} /> : <Plus size={20} strokeWidth={2.4} />}
+          </button>
+        </div>
+      </header>
+
+      {gpsError && (
+        <div
+          role="status"
+          className="ios-card p-3 text-[13px] flex items-center gap-2"
+          style={{ color: 'var(--ios-orange)' }}
+        >
+          <Activity size={16} className="shrink-0" />
+          <span>{gpsError}</span>
+        </div>
+      )}
+
+      {/* Active Recording HUD Card (when a trip is running) */}
+      {activeTrip && (
+        <section className="ios-card p-4 space-y-3.5" style={{ borderColor: 'var(--ios-blue)' }}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[12px] font-semibold flex items-center gap-1.5" style={{ color: 'var(--ios-green)' }}>
+                <span className={activeTrip.status === 'recording' ? 'animate-pulse' : ''}>●</span>
+                <span>
+                  {activeTrip.status === 'recording' ? 'Merekam GPS' : 'Rekaman Dijeda'}
+                  {gpsAccuracy !== null ? ` (±${gpsAccuracy}m)` : ''}
+                </span>
+              </div>
+              <h2 className="text-[18px] font-bold truncate">{activeTrip.title}</h2>
+            </div>
+            <span
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+            >
+              {activeTrip.category}
+            </span>
+          </div>
+
+          {activeTrip.startAddress && (
+            <div className="flex items-center gap-2 text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: 'var(--ios-green)' }} />
+              <span className="truncate">Dari: {activeTrip.startAddress}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div className="p-2 rounded-xl min-w-0" style={{ backgroundColor: 'var(--ios-fill)' }}>
+              <div className="text-[10px]" style={{ color: 'var(--ios-secondary)' }}>Jarak</div>
+              <div className="font-display text-[15px] font-bold tabular-nums truncate">
+                {formatNumber(activeTrip.distanceKm, 2)} km
+              </div>
+            </div>
+            <div className="p-2 rounded-xl min-w-0" style={{ backgroundColor: 'var(--ios-fill)' }}>
+              <div className="text-[10px]" style={{ color: 'var(--ios-secondary)' }}>Durasi</div>
+              <div className="font-display text-[15px] font-bold tabular-nums truncate">
+                {formatDuration(elapsedSec)}
+              </div>
+            </div>
+            <div className="p-2 rounded-xl min-w-0" style={{ backgroundColor: 'var(--ios-fill)' }}>
+              <div className="text-[10px]" style={{ color: 'var(--ios-secondary)' }}>Speed</div>
+              <div className="font-display text-[15px] font-bold tabular-nums truncate">
+                {Math.round(activeTrip.currentSpeedKmh)} km/j
+              </div>
+            </div>
+            <div className="p-2 rounded-xl min-w-0" style={{ backgroundColor: 'var(--ios-fill)' }}>
+              <div className="text-[10px]" style={{ color: 'var(--ios-secondary)' }}>Ongkos</div>
+              <div className="font-display text-[14px] font-bold tabular-nums truncate" style={{ color: 'var(--ios-green)' }}>
+                {formatIDR(estCost)}
+              </div>
+              <div className="text-[9px] tabular-nums truncate" style={{ color: 'var(--ios-secondary)' }}>
+                ~{formatNumber(estFuelLiters, 2)} L
+              </div>
+            </div>
+          </div>
+
+          {screenMode === 'oled-pocket' && activeTrip.status === 'recording' && (
+            <button
+              type="button"
+              onClick={() => setPocketShieldOpen(true)}
+              className="w-full py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-2 active:opacity-80"
+              style={{
+                backgroundColor: '#090d16',
+                color: '#f1f5f9',
+                border: '1px solid var(--ios-separator)',
+              }}
+            >
+              <Lock size={15} />
+              Aktifkan Layar Hitam Saku (OLED)
+            </button>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            {activeTrip.status === 'recording' ? (
+              <button
+                type="button"
+                onClick={onPauseTrip}
+                className="py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-1.5 active:opacity-75"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-orange)' }}
+              >
+                <Pause size={16} /> Jeda
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onResumeTrip}
+                className="py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-1.5 btn-primary active:opacity-75"
+              >
+                <Play size={16} /> Lanjut
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={openSaveDialog}
+              className="py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-1.5 btn-success active:opacity-75"
+            >
+              <Check size={16} /> Simpan
+            </button>
+
+            <button
+              type="button"
+              onClick={onDiscardTrip}
+              className="py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-1.5 active:opacity-75"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-red)' }}
+            >
+              <X size={16} /> Batal
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--ios-secondary)' }}>
+            <span>
+              {activeTrip.points.length} titik •{' '}
+              {wakeLockActive ? 'Layar terjaga' : 'Aman matikan layar'}
+            </span>
+            <button
+              type="button"
+              onClick={onSimulateMove}
+              className="font-medium px-2 py-0.5 rounded-md"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+            >
+              + Simulasi Gerak
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Hero Summary Card (Gradient matching current theme + Screenshot 1 layout) */}
+      <section className="rounded-[24px] p-4 sm:p-5 btn-primary shadow-md space-y-5">
+        <div className="text-center space-y-0.5">
+          <div className="font-display text-[30px] sm:text-[36px] font-bold tracking-tight leading-none tabular-nums">
+            {formatNumber(summary.totalDist, summary.totalDist >= 100 ? 0 : 1)} km
+          </div>
+          <div className="text-[11px] font-semibold uppercase tracking-widest text-white/75">
+            TOTAL JARAK
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 divide-x divide-white/20 text-center">
+          <div className="px-1 min-w-0">
+            <div className="font-display text-[15px] sm:text-[17px] font-bold tabular-nums truncate">
+              {summary.count}
+            </div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 mt-0.5">
+              TOTAL TRIP
+            </div>
+          </div>
+          <div className="px-1 min-w-0">
+            <div className="font-display text-[15px] sm:text-[17px] font-bold tabular-nums truncate">
+              {formatDurationHuman(summary.totalSec)}
+            </div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 mt-0.5">
+              TOTAL WAKTU
+            </div>
+          </div>
+          <div className="px-1 min-w-0">
+            <div className="font-display text-[15px] sm:text-[17px] font-bold tabular-nums truncate">
+              {summary.avgSpd} km/j
+            </div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-white/75 mt-0.5">
+              RATA-RATA
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenStats}
+            className="py-2.5 px-3 rounded-full bg-white/18 hover:bg-white/25 text-white text-[13px] font-semibold flex items-center justify-center gap-2 backdrop-blur-sm active:scale-[0.98] transition-all"
+          >
+            <BarChart3 size={16} />
+            <span>Statistik</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriodFilter((p) => (p === 'all' ? 'weekly' : 'all'))}
+            className="py-2.5 px-3 rounded-full bg-white/18 hover:bg-white/25 text-white text-[13px] font-semibold flex items-center justify-center gap-2 backdrop-blur-sm active:scale-[0.98] transition-all"
+          >
+            <Calendar size={16} />
+            <span>{periodFilter === 'weekly' ? '7 Hari' : 'Semua'}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Monthly + Daily Grouped Trip Log List */}
+      {groupedByMonth.length === 0 ? (
+        <div className="ios-card p-8 text-center space-y-3">
+          <Navigation size={30} className="mx-auto opacity-40" />
+          <p className="text-[15px] font-semibold">Belum ada trip tercatat</p>
+          <p className="text-[13px]" style={{ color: 'var(--ios-secondary)' }}>
+            Ketuk tombol + di kanan atas atau mulai otomatis dari lokasi saat ini.
+          </p>
+          {!activeTrip && (
+            <button
+              type="button"
+              onClick={openStartModal}
+              className="px-5 py-2.5 rounded-full btn-primary text-[14px] font-semibold inline-flex items-center gap-2"
+            >
+              <Plus size={16} />
+              Mulai Trip Sekarang
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {groupedByMonth.map(([monthLabel, dayGroups]) => (
+            <section key={monthLabel} className="space-y-2.5">
+              <h2 className="text-[20px] font-bold px-0.5 capitalize">
+                {monthLabel}
+              </h2>
+
+              <div className="ios-card divide-y" style={{ borderColor: 'var(--ios-separator)' }}>
+                {dayGroups.map((day) => (
+                  <div key={day.dayKey} className="divide-y" style={{ borderColor: 'var(--ios-separator)' }}>
+                    <div
+                      className="px-4 py-2.5 text-[14px] font-semibold capitalize"
+                      style={{ color: 'var(--ios-label)' }}
+                    >
+                      {day.dayLabel}
+                    </div>
+
+                    {day.items.map((trip) => {
+                      const startLabel =
+                        trip.startAddress ?? formatCoordFallback(trip.startLat, trip.startLng);
+                      const endLabel =
+                        trip.endAddress ?? formatCoordFallback(trip.endLat, trip.endLng);
+
+                      return (
+                        <button
+                          key={trip.id}
+                          type="button"
+                          onClick={() => setDetailTripId(trip.id)}
+                          className="w-full p-4 text-left space-y-2.5 active:opacity-70 transition-opacity"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] tabular-nums" style={{ color: 'var(--ios-secondary)' }}>
+                              {formatTimeShort(trip.startedAt)}
+                            </span>
+                            <span
+                              className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold tabular-nums"
+                              style={{
+                                backgroundColor: 'var(--ios-fill)',
+                                color: 'var(--ios-blue)',
+                              }}
+                            >
+                              {formatNumber(trip.distanceKm, 1)} km
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="space-y-1.5 min-w-0 flex-1">
+                              <div className="font-display text-[17px] font-bold truncate">
+                                {trip.title}
+                              </div>
+
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                                  style={{
+                                    backgroundColor: 'var(--ios-fill)',
+                                    color: 'var(--ios-secondary)',
+                                  }}
+                                >
+                                  <Tag size={11} />
+                                  {trip.category}
+                                </span>
+                                <span
+                                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
+                                  style={{
+                                    backgroundColor: 'var(--ios-fill)',
+                                    color: 'var(--ios-green)',
+                                  }}
+                                >
+                                  {formatIDR(trip.estimatedCost)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <ChevronRight
+                              size={18}
+                              className="shrink-0"
+                              style={{ color: 'var(--ios-tertiary)' }}
+                            />
+                          </div>
+
+                          {/* Route Start -> End dots */}
+                          <div className="flex items-stretch gap-2.5 pt-0.5">
+                            <div className="flex flex-col items-center py-1">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: 'var(--ios-green)' }}
+                              />
+                              <span
+                                className="w-px flex-1 my-0.5"
+                                style={{ backgroundColor: 'var(--ios-separator)' }}
+                              />
+                              <span
+                                className="w-2 h-2 rounded-full border-[1.5px] shrink-0"
+                                style={{ borderColor: 'var(--ios-red)' }}
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1 text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
+                              <div className="truncate">{startLabel}</div>
+                              <div className="truncate">{endLabel}</div>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Start Trip Modal (Auto-detects street address of current location) */}
+      <IosSheetDialog
+        open={startModalOpen}
+        onClose={() => setStartModalOpen(false)}
+        title="Mulai Trip GPS"
+        rightAction={
+          <button
+            type="submit"
+            form={startFormId}
+            disabled={startingTrip}
+            className="text-[17px] font-semibold px-1 py-1 rounded-lg active:opacity-60 disabled:opacity-40"
+            style={{ color: 'var(--ios-blue)' }}
+          >
+            Mulai
+          </button>
+        }
+      >
+        <form id={startFormId} onSubmit={handleStartFromModal} className="space-y-4">
+          <div className="ios-card p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--ios-green)' }}>
+                <MapPin size={14} />
+                <span>Lokasi Jalan Saat Ini</span>
+              </div>
+              <button
+                type="button"
+                onClick={detectCurrentRoad}
+                disabled={detectingLoc}
+                className="text-[12px] font-medium flex items-center gap-1 px-2 py-1 rounded-lg"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+              >
+                <RefreshCw size={12} className={detectingLoc ? 'animate-spin' : ''} />
+                Perbarui
+              </button>
+            </div>
+
+            <div className="text-[14px] font-semibold">
+              {detectingLoc
+                ? 'Mengambil koordinat & nama jalan...'
+                : detectedPos
+                ? detectedPos.address
+                : locHint ?? 'Lokasi otomatis diambil saat mulai'}
+            </div>
+          </div>
+
+          <div className="ios-card p-3.5 space-y-3">
+            <div>
+              <label htmlFor={`${startFormId}-title`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                Nama Perjalanan
+              </label>
+              <input
+                id={`${startFormId}-title`}
+                type="text"
+                required
+                value={titleInput}
+                onChange={(e) => setTitleInput(e.target.value)}
+                placeholder="Contoh: Perjalanan Pagi"
+                className="ios-input"
+              />
+            </div>
+
+            <div>
+              <span className="block text-[13px] font-medium mb-1.5" style={{ color: 'var(--ios-secondary)' }}>
+                Kategori
+              </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryInput(cat)}
+                    className={`px-3 py-1.5 rounded-full text-[13px] font-medium transition-colors ${
+                      categoryInput === cat ? 'btn-primary' : ''
+                    }`}
+                    style={
+                      categoryInput === cat
+                        ? undefined
+                        : {
+                            backgroundColor: 'var(--ios-fill)',
+                            color: 'var(--ios-label)',
+                          }
+                    }
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={startingTrip}
+            className="w-full py-3.5 rounded-2xl btn-success font-semibold text-[16px] flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform disabled:opacity-50"
+          >
+            <Navigation size={19} />
+            {startingTrip ? 'Memulai...' : 'Mulai Rekam Trip Sekarang'}
+          </button>
+        </form>
+      </IosSheetDialog>
+
+      {/* Screen & Pocket Mode Settings Sheet */}
+      <IosSheetDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="Mode Layar Trip GPS"
+      >
+        <div className="space-y-3">
+          {SCREEN_MODES.map((m) => {
+            const Icon = m.icon;
+            const active = screenMode === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => void onChangeScreenMode(m.id)}
+                className="w-full ios-card p-3.5 text-left flex items-start gap-3 transition-all"
+                style={{
+                  borderColor: active ? 'var(--ios-blue)' : 'var(--ios-card-border)',
+                  backgroundColor: active ? 'var(--ios-fill)' : 'var(--ios-card)',
+                }}
+              >
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
+                  style={{
+                    backgroundColor: active ? 'var(--ios-blue)' : 'var(--ios-fill)',
+                    color: active ? '#ffffff' : 'var(--ios-secondary)',
+                  }}
+                >
+                  <Icon size={18} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-[15px] font-semibold flex items-center justify-between">
+                    <span>{m.label}</span>
+                    {active && (
+                      <span className="text-[11px] font-bold" style={{ color: 'var(--ios-blue)' }}>
+                        Aktif
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+                    {m.desc}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </IosSheetDialog>
+
+      {/* Pure Black OLED Pocket Shield Overlay */}
+      {pocketShieldOpen && activeTrip && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mode Layar Hitam OLED"
+          className="fixed inset-0 z-50 bg-black text-white/60 flex flex-col items-center justify-between px-6 py-12 select-none"
+        >
+          <div className="text-center space-y-1">
+            <div className="text-[11px] uppercase tracking-widest text-emerald-400/80 font-semibold">
+              ● GPS Aktif (Mode Saku OLED)
+            </div>
+            <div className="text-[14px] text-white/50 truncate max-w-xs">
+              {activeTrip.title}
+            </div>
+          </div>
+
+          <div className="text-center space-y-2 tabular-nums">
+            <div className="font-display text-[42px] font-bold text-white/75 tracking-tight">
+              {formatNumber(activeTrip.distanceKm, 2)}{' '}
+              <span className="text-[18px] font-normal text-white/40">km</span>
+            </div>
+            <div className="text-[18px] text-white/50">
+              {formatDuration(elapsedSec)} • {activeTrip.points.length} titik
+            </div>
+          </div>
+
+          <div className="w-full max-w-xs space-y-2 text-center">
+            <button
+              type="button"
+              onPointerDown={startUnlockHold}
+              onPointerUp={cancelUnlockHold}
+              onPointerLeave={cancelUnlockHold}
+              onPointerCancel={cancelUnlockHold}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  setPocketShieldOpen(false);
+                }
+              }}
+              className="relative w-full py-3.5 rounded-full overflow-hidden border border-white/20 bg-white/5 text-[14px] font-medium text-white/75 flex items-center justify-center gap-2"
+            >
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 bg-white/15 transition-none"
+                style={{ width: `${unlockProgress}%` }}
+              />
+              <Unlock size={16} className="relative" />
+              <span className="relative">Tahan 1 detik untuk buka layar</span>
+            </button>
+            <p className="text-[11px] text-white/30">
+              Sentuhan di dalam saku terkunci & peta dijeda agar tetap dingin.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Save Trip Confirmation & Distance Correction Sheet */}
+      <IosSheetDialog
+        open={saveDialogOpen}
+        onClose={() => setSaveDialogOpen(false)}
+        title="Simpan Trip GPS"
+        rightAction={
+          <button
+            type="submit"
+            form={saveFormId}
+            disabled={savingTrip}
+            className="text-[17px] font-semibold px-1 py-1 rounded-lg active:opacity-60 disabled:opacity-40"
+            style={{ color: 'var(--ios-blue)' }}
+          >
+            Simpan
+          </button>
+        }
+      >
+        <form id={saveFormId} onSubmit={handleConfirmSave} className="space-y-4">
+          <div className="ios-card p-3.5 space-y-3">
+            <div>
+              <label htmlFor={`${saveFormId}-title`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                Nama Trip
+              </label>
+              <input
+                id={`${saveFormId}-title`}
+                type="text"
+                required
+                value={saveTitle}
+                onChange={(e) => setSaveTitle(e.target.value)}
+                className="ios-input"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={`${saveFormId}-dist`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                Jarak Tempuh (km)
+              </label>
+              <input
+                id={`${saveFormId}-dist`}
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                value={saveDistance}
+                onChange={(e) => setSaveDistance(e.target.value)}
+                className="ios-input tabular-nums"
+              />
+              <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+                Otomatis dari GPS. Jika tadi layar dimatikan di jalan berkelok, Anda bisa menyesuaikan angka km ini sesuai odometer kendaraan.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor={`${saveFormId}-notes`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                Catatan (Opsional)
+              </label>
+              <textarea
+                id={`${saveFormId}-notes`}
+                rows={2}
+                value={saveNotes}
+                onChange={(e) => setSaveNotes(e.target.value)}
+                placeholder="Contoh: Lewat jalur alternatif, kondisi lancar"
+                className="ios-textarea"
+              />
+            </div>
+          </div>
+        </form>
+      </IosSheetDialog>
+    </div>
+  );
+}
