@@ -33,10 +33,25 @@ export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
     <div className="min-h-dvh flex items-center justify-center px-5 py-10 safe-top">
       <div className="w-full max-w-sm space-y-5">
         <div className="text-center space-y-2">
-          <div
-            className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center shadow-md btn-primary"
-          >
-            <Lock size={30} />
+          <div className="relative w-16 h-16 mx-auto">
+            <img
+              src="/icons/icon-192.png"
+              alt="Logo Beatchis"
+              width={64}
+              height={64}
+              className="w-16 h-16 rounded-[18px] shadow-md object-cover block"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full flex items-center justify-center shadow-sm border"
+              style={{
+                backgroundColor: 'var(--ios-card)',
+                borderColor: 'var(--ios-card-border)',
+                color: 'var(--ios-blue)',
+              }}
+            >
+              <Lock size={12} strokeWidth={2.5} />
+            </span>
           </div>
           <h1 className="text-[28px] font-bold tracking-tight">Beatchis</h1>
           <p className="text-[14px]" style={{ color: 'var(--ios-secondary)' }}>
