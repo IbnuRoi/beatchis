@@ -164,8 +164,13 @@ export function TripTrackerView({
 
   // OLED pocket shield state
   const [pocketShieldOpen, setPocketShieldOpen] = useState(false);
+  const [unlockGuardActive, setUnlockGuardActive] = useState(false);
   const [unlockProgress, setUnlockProgress] = useState(0);
   const unlockTimerRef = useRef<number | null>(null);
+  const unlockGuardTimerRef = useRef<number | null>(null);
+
+  // Confirm discard active trip modal
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   // Save & distance correction modal
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -270,6 +275,9 @@ export function TripTrackerView({
   };
 
   useEffect(() => {
+    if (!activeTrip) {
+      setConfirmDiscardOpen(false);
+    }
     if (!activeTrip || activeTrip.status !== 'recording' || screenMode !== 'oled-pocket') {
       setPocketShieldOpen(false);
     }
@@ -280,8 +288,24 @@ export function TripTrackerView({
       if (unlockTimerRef.current !== null) {
         window.clearInterval(unlockTimerRef.current);
       }
+      if (unlockGuardTimerRef.current !== null) {
+        window.clearTimeout(unlockGuardTimerRef.current);
+      }
     };
   }, []);
+
+  const dismissPocketShieldSafely = () => {
+    setUnlockProgress(0);
+    setPocketShieldOpen(false);
+    setUnlockGuardActive(true);
+    if (unlockGuardTimerRef.current !== null) {
+      window.clearTimeout(unlockGuardTimerRef.current);
+    }
+    unlockGuardTimerRef.current = window.setTimeout(() => {
+      unlockGuardTimerRef.current = null;
+      setUnlockGuardActive(false);
+    }, 650);
+  };
 
   const startUnlockHold = () => {
     if (unlockTimerRef.current !== null) return;
@@ -295,8 +319,7 @@ export function TripTrackerView({
           window.clearInterval(unlockTimerRef.current);
           unlockTimerRef.current = null;
         }
-        setUnlockProgress(0);
-        setPocketShieldOpen(false);
+        dismissPocketShieldSafely();
       }
     }, 30);
   };
@@ -553,7 +576,7 @@ export function TripTrackerView({
 
             <button
               type="button"
-              onClick={onDiscardTrip}
+              onClick={() => setConfirmDiscardOpen(true)}
               className="py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-1.5 active:opacity-75"
               style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-red)' }}
             >
@@ -968,7 +991,15 @@ export function TripTrackerView({
           role="dialog"
           aria-modal="true"
           aria-label="Mode Layar Hitam OLED"
-          className="fixed inset-0 z-50 bg-black text-white/60 flex flex-col items-center justify-between px-6 py-12 select-none"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onTouchEnd={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          className="fixed inset-0 z-50 bg-black text-white/60 flex flex-col items-center justify-between px-6 py-12 select-none touch-none"
         >
           <div className="text-center space-y-1">
             <div className="text-[11px] uppercase tracking-widest text-emerald-400/80 font-semibold">
@@ -992,16 +1023,39 @@ export function TripTrackerView({
           <div className="w-full max-w-xs space-y-2 text-center">
             <button
               type="button"
-              onPointerDown={startUnlockHold}
-              onPointerUp={cancelUnlockHold}
-              onPointerLeave={cancelUnlockHold}
-              onPointerCancel={cancelUnlockHold}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startUnlockHold();
+              }}
+              onPointerUp={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelUnlockHold();
+              }}
+              onPointerLeave={(e) => {
+                e.stopPropagation();
+                cancelUnlockHold();
+              }}
+              onPointerCancel={(e) => {
+                e.stopPropagation();
+                cancelUnlockHold();
+              }}
+              onTouchEnd={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelUnlockHold();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
-                  setPocketShieldOpen(false);
+                  dismissPocketShieldSafely();
                 }
               }}
-              className="relative w-full py-3.5 rounded-full overflow-hidden border border-white/20 bg-white/5 text-[14px] font-medium text-white/75 flex items-center justify-center gap-2"
+              className="relative w-full py-3.5 rounded-full overflow-hidden border border-white/20 bg-white/5 text-[14px] font-medium text-white/75 flex items-center justify-center gap-2 touch-none"
             >
               <span
                 aria-hidden="true"
@@ -1017,6 +1071,73 @@ export function TripTrackerView({
           </div>
         </div>
       )}
+
+      {/* Absorb iOS Safari PWA ghost clicks for 650ms immediately after exiting OLED shield */}
+      {unlockGuardActive && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 bg-transparent touch-none"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onPointerUp={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onTouchStart={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onTouchEnd={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        />
+      )}
+
+      {/* Confirm Discard Active Trip Dialog */}
+      <IosSheetDialog
+        open={confirmDiscardOpen}
+        onClose={() => setConfirmDiscardOpen(false)}
+        title="Batalkan Trip Aktif?"
+      >
+        <div className="space-y-4">
+          <div className="ios-card p-3.5 space-y-1">
+            <p className="text-[15px] font-semibold">
+              Hapus rekaman perjalanan &ldquo;{activeTrip?.title}&rdquo;?
+            </p>
+            <p className="text-[13px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+              Jarak ({formatNumber(activeTrip?.distanceKm ?? 0, 2)} km) dan titik rute GPS yang sudah terekam tidak akan disimpan.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setConfirmDiscardOpen(false)}
+              className="py-3 rounded-xl font-semibold text-[14px] active:opacity-75"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-label)' }}
+            >
+              Lanjut Rekam
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDiscardOpen(false);
+                void onDiscardTrip();
+              }}
+              className="py-3 rounded-xl font-semibold text-[14px] text-white active:opacity-80"
+              style={{ backgroundColor: 'var(--ios-red)' }}
+            >
+              Ya, Batalkan
+            </button>
+          </div>
+        </div>
+      </IosSheetDialog>
 
       {/* Save Trip Confirmation & Distance Correction Sheet */}
       <IosSheetDialog
