@@ -6,3 +6,4 @@ tsconfig.tsbuildinfo
 .DS_Store
 ios/App/Pods/
 ios/App/build/
+NATIVE_IOS_TRANSITION_PLAN.md
