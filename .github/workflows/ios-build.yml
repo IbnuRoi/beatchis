@@ -24,7 +24,7 @@ jobs:
 
       - name: Build Vite PWA bundle
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          VITE_API_BASE_URL: ${{ inputs.api_base_url || 'https://beatchis.beatchis.workers.dev' }}
         run: npm run build
 
       - name: Setup & Sync Capacitor iOS
@@ -46,7 +46,11 @@ jobs:
       - name: Archive & package unsigned IPA
         run: |
           cd ios/App
-          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO archive -archivePath build/App.xcarchive
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO archive -archivePath build/App.xcarchive
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO archive -archivePath build/App.xcarchive
+          fi
           mkdir -p build/Payload
           cp -r build/App.xcarchive/Products/Applications/App.app build/Payload/
           cd build && zip -r Beatchis-unsigned.ipa Payload
