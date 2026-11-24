@@ -1014,3 +1014,68 @@ dialog.ios-calendar-dialog[open] {
     }
   }
 }
+
+/* Beatchis Midnight Indigo & Cool Slate Leaflet Map Theme */
+.beatchis-map {
+  background-color: #e6ecf7;
+  font-family: var(--font-sans);
+}
+
+.beatchis-map-dark {
+  background-color: #0b1120;
+}
+
+.beatchis-map-dark .leaflet-tile-pane {
+  filter: brightness(1.08) contrast(1.05) saturate(1.18) hue-rotate(6deg);
+}
+
+.beatchis-map .leaflet-control-zoom {
+  border: 1px solid var(--nav-border) !important;
+  border-radius: 14px !important;
+  overflow: hidden;
+  box-shadow: var(--nav-shadow) !important;
+  background-color: var(--ios-glass) !important;
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+
+.beatchis-map .leaflet-control-zoom a {
+  background-color: transparent !important;
+  color: var(--ios-label) !important;
+  border-bottom-color: var(--ios-separator) !important;
+  width: 30px !important;
+  height: 30px !important;
+  line-height: 29px !important;
+  font-weight: 600;
+}
+
+.beatchis-map .leaflet-control-zoom a:hover {
+  background-color: var(--ios-fill) !important;
+  color: var(--ios-blue) !important;
+}
+
+.beatchis-map .leaflet-control-attribution {
+  background: var(--ios-glass) !important;
+  color: var(--ios-secondary) !important;
+  border-top-left-radius: 10px;
+  padding: 2px 7px !important;
+  font-size: 10px !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.beatchis-map .leaflet-control-attribution a {
+  color: var(--ios-blue) !important;
+}
+
+.beatchis-map .leaflet-popup-content-wrapper,
+.beatchis-map .leaflet-popup-tip {
+  background: var(--ios-card) !important;
+  color: var(--ios-label) !important;
+  border: 1px solid var(--ios-card-border);
+  box-shadow: var(--nav-shadow) !important;
+}
+
+.beatchis-map .leaflet-popup-close-button {
+  color: var(--ios-secondary) !important;
+}

@@ -21,6 +21,86 @@ export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
 }
 
+function sanitizeSpeed(speed: unknown): number | null {
+  return typeof speed === 'number' && Number.isFinite(speed) && speed >= 0
+    ? speed
+    : null;
+}
+
+export async function getCurrentPositionSample(
+  timeoutMs = 10000
+): Promise<LocationSample | null> {
+  if (Capacitor.isNativePlatform()) {
+    return new Promise((resolve) => {
+      let settled = false;
+      let watcherId: string | null = null;
+      const finish = (sample: LocationSample | null) => {
+        if (settled) return;
+        settled = true;
+        if (watcherId) {
+          void BackgroundGeolocation.removeWatcher({ id: watcherId });
+        }
+        resolve(sample);
+      };
+
+      const timer = window.setTimeout(() => finish(null), timeoutMs);
+
+      void BackgroundGeolocation.addWatcher(
+        {
+          requestPermissions: true,
+          stale: true,
+          distanceFilter: 0,
+        },
+        (location, error) => {
+          window.clearTimeout(timer);
+          if (error || !location) {
+            finish(null);
+            return;
+          }
+          finish({
+            latitude: location.latitude,
+            longitude: location.longitude,
+            accuracy: location.accuracy ?? 20,
+            speed: sanitizeSpeed(location.speed),
+            altitude:
+              typeof location.altitude === 'number' ? location.altitude : null,
+            timestamp: location.time ?? Date.now(),
+          });
+        }
+      )
+        .then((id) => {
+          watcherId = id;
+          if (settled) {
+            void BackgroundGeolocation.removeWatcher({ id });
+          }
+        })
+        .catch(() => {
+          window.clearTimeout(timer);
+          finish(null);
+        });
+    });
+  }
+
+  if (!('geolocation' in navigator)) return null;
+
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        resolve({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          speed: sanitizeSpeed(pos.coords.speed),
+          altitude: pos.coords.altitude,
+          timestamp: pos.timestamp || Date.now(),
+        });
+      },
+      () => resolve(null),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs }
+    );
+  });
+}
+
 export async function startLocationWatcher(
   options: {
     maximumAgeMs: number;
@@ -37,7 +117,8 @@ export async function startLocationWatcher(
           'Pelacakan kecepatan & rute berjalan di latar belakang meski layar mati.',
         requestPermissions: true,
         stale: false,
-        distanceFilter: options.distanceFilterMeters ?? 8,
+        // Use 0 (kCLDistanceFilterNone on iOS) so CLLocation.speed streams in real time
+        distanceFilter: options.distanceFilterMeters ?? 0,
       },
       (location, error) => {
         if (error) {
@@ -55,7 +136,7 @@ export async function startLocationWatcher(
           latitude: location.latitude,
           longitude: location.longitude,
           accuracy: location.accuracy ?? 15,
-          speed: typeof location.speed === 'number' ? location.speed : null,
+          speed: sanitizeSpeed(location.speed),
           altitude:
             typeof location.altitude === 'number' ? location.altitude : null,
           timestamp: location.time ?? Date.now(),
@@ -81,7 +162,7 @@ export async function startLocationWatcher(
         latitude: pos.coords.latitude,
         longitude: pos.coords.longitude,
         accuracy: pos.coords.accuracy,
-        speed: pos.coords.speed,
+        speed: sanitizeSpeed(pos.coords.speed),
         altitude: pos.coords.altitude,
         timestamp: pos.timestamp || Date.now(),
       });
@@ -97,7 +178,7 @@ export async function startLocationWatcher(
     },
     {
       enableHighAccuracy: true,
-      maximumAge: options.maximumAgeMs,
+      maximumAge: 0,
       timeout: 15000,
     }
   );

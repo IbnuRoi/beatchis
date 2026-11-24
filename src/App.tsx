@@ -165,6 +165,7 @@ export function App() {
             onPauseTrip={geoTrip.pauseTrip}
             onResumeTrip={geoTrip.resumeTrip}
             onStopAndSaveTrip={geoTrip.stopAndSaveTrip}
+            onPreviewRoadRoute={geoTrip.previewRoadRoute}
             onDiscardTrip={geoTrip.discardTrip}
             onSimulateMove={geoTrip.simulateDemoMovement}
             onUpdateTrip={store.upsertTrip}

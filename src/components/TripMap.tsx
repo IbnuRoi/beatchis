@@ -18,6 +18,20 @@ interface TripMapProps {
   paused?: boolean;
 }
 
+const LIGHT_TILE_URL =
+  'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
+const DARK_TILE_URL =
+  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+
+function detectDarkTheme(): boolean {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+  const metaContent =
+    document.querySelector('meta[name="color-scheme"]')?.getAttribute('content') ?? '';
+  if (metaContent === 'dark') return true;
+  if (metaContent === 'light') return false;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
 export function TripMap({
   points,
   polylineCoords,
@@ -30,10 +44,33 @@ export function TripMap({
 }: TripMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const [isDark, setIsDark] = useState<boolean>(detectDarkTheme);
   const [isVisible, setIsVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState === 'visible'
   );
+
+  // Track Beatchis light/dark theme changes dynamically
+  useEffect(() => {
+    const syncTheme = () => setIsDark(detectDarkTheme());
+    syncTheme();
+
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', syncTheme);
+
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    let observer: MutationObserver | null = null;
+    if (meta) {
+      observer = new MutationObserver(syncTheme);
+      observer.observe(meta, { attributes: true, attributeFilter: ['content'] });
+    }
+
+    return () => {
+      mq.removeEventListener('change', syncTheme);
+      observer?.disconnect();
+    };
+  }, []);
 
   // Pause Leaflet redraws when off-screen or tab/screen is hidden to save battery & heat
   useEffect(() => {
@@ -87,21 +124,31 @@ export function TripMap({
       attributionControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19,
+    const initialUrl = detectDarkTheme() ? DARK_TILE_URL : LIGHT_TILE_URL;
+    const tileLayer = L.tileLayer(initialUrl, {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 20,
     }).addTo(map);
 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
+    tileLayerRef.current = tileLayer;
     layerGroupRef.current = group;
 
     return () => {
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       layerGroupRef.current = null;
     };
   }, [interactive]);
+
+  // Swap tile theme seamlessly when user switches Light / Dark theme
+  useEffect(() => {
+    if (!tileLayerRef.current) return;
+    tileLayerRef.current.setUrl(isDark ? DARK_TILE_URL : LIGHT_TILE_URL);
+  }, [isDark]);
 
   useEffect(() => {
     if (paused || !isVisible) return;
@@ -120,6 +167,15 @@ export function TripMap({
     const boundsCoords: [number, number][] = [...coords];
 
     if (coords.length >= 2) {
+      // Soft indigo under-glow to blend route into Beatchis Midnight Indigo & Slate theme
+      L.polyline(coords, {
+        color: isDark ? '#818cf8' : '#4f46e5',
+        weight: 10,
+        opacity: isDark ? 0.28 : 0.18,
+        lineJoin: 'round',
+        lineCap: 'round',
+      }).addTo(group);
+
       if (coloredSegments && coloredSegments.length > 0) {
         for (const seg of coloredSegments) {
           if (seg.coords.length >= 2) {
@@ -134,17 +190,18 @@ export function TripMap({
         }
       } else {
         L.polyline(coords, {
-          color: '#4f46e5',
+          color: isDark ? '#818cf8' : '#4f46e5',
           weight: 5,
-          opacity: 0.92,
+          opacity: 0.94,
           lineJoin: 'round',
+          lineCap: 'round',
         }).addTo(group);
       }
 
       // Start marker
       L.circleMarker(coords[0], {
         radius: 7,
-        fillColor: '#047857',
+        fillColor: '#10b981',
         color: '#FFFFFF',
         weight: 2.5,
         fillOpacity: 1,
@@ -156,7 +213,7 @@ export function TripMap({
       if (!liveMarker) {
         L.circleMarker(coords[coords.length - 1], {
           radius: 7,
-          fillColor: '#dc2626',
+          fillColor: '#ef4444',
           color: '#FFFFFF',
           weight: 2.5,
           fillOpacity: 1,
@@ -170,13 +227,13 @@ export function TripMap({
       boundsCoords.push([liveMarker.lat, liveMarker.lng]);
       L.circleMarker([liveMarker.lat, liveMarker.lng], {
         radius: 16,
-        fillColor: '#4f46e5',
+        fillColor: isDark ? '#818cf8' : '#4f46e5',
         color: 'transparent',
-        fillOpacity: 0.22,
+        fillOpacity: 0.25,
       }).addTo(group);
       L.circleMarker([liveMarker.lat, liveMarker.lng], {
         radius: 8,
-        fillColor: '#4f46e5',
+        fillColor: isDark ? '#818cf8' : '#4f46e5',
         color: '#FFFFFF',
         weight: 3,
         fillOpacity: 1,
@@ -190,7 +247,7 @@ export function TripMap({
         boundsCoords.push([st.lat, st.lng]);
         L.circleMarker([st.lat, st.lng], {
           radius: 6,
-          fillColor: '#d97706',
+          fillColor: '#f59e0b',
           color: '#FFFFFF',
           weight: 2,
           fillOpacity: 1,
@@ -211,12 +268,14 @@ export function TripMap({
     } else if (boundsCoords.length === 1) {
       map.setView(boundsCoords[0], 15);
     }
-  }, [points, polylineCoords, coloredSegments, fuelStations, liveMarker, paused, isVisible]);
+  }, [points, polylineCoords, coloredSegments, fuelStations, liveMarker, paused, isVisible, isDark]);
 
   return (
     <div
       ref={containerRef}
-      className={`w-full ${heightClass} rounded-2xl overflow-hidden border`}
+      className={`w-full ${heightClass} rounded-2xl overflow-hidden border beatchis-map ${
+        isDark ? 'beatchis-map-dark' : 'beatchis-map-light'
+      }`}
       style={{
         borderColor: 'var(--ios-card-border)',
         contentVisibility: 'auto',

@@ -45,12 +45,12 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/[a-c]\.tile\.openstreetmap\.org\/.*/i,
+            urlPattern: /^https:\/\/([a-d]\.basemaps\.cartocdn\.com|[a-c]\.tile\.openstreetmap\.org)\/.*/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'osm-map-tiles',
+              cacheName: 'beatchis-map-tiles',
               expiration: {
-                maxEntries: 250,
+                maxEntries: 350,
                 maxAgeSeconds: 60 * 60 * 24 * 14
               }
             }

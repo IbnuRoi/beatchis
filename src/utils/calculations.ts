@@ -549,7 +549,8 @@ export function getSpeedZoneColor(speedKmh: number): string {
 
 export function buildTripTelemetry(
   points: GeoPoint[],
-  startedAtMs: number
+  startedAtMs: number,
+  resolvedTotalDistanceKm?: number
 ): TripTelemetryPoint[] {
   if (points.length === 0) return [];
 
@@ -560,14 +561,18 @@ export function buildTripTelemetry(
     const p = points[i];
     const prev = i > 0 ? points[i - 1] : null;
     let speedKmh =
-      typeof p.speed === 'number' && p.speed >= 0 ? p.speed * 3.6 : 0;
+      typeof p.speed === 'number' && Number.isFinite(p.speed) && p.speed >= 0
+        ? p.speed * 3.6
+        : 0;
 
     if (prev) {
       const segKm = haversineKm(prev.lat, prev.lng, p.lat, p.lng);
       cumDistKm += segKm;
-      if (p.speed === null || p.speed === undefined || p.speed < 0) {
-        const dtHours = Math.max(0.0001, (p.timestamp - prev.timestamp) / 3600_000);
-        speedKmh = Math.min(180, segKm / dtHours);
+      if (p.speed === null || p.speed === undefined || p.speed < 0 || !Number.isFinite(p.speed)) {
+        const dtSec = (p.timestamp - prev.timestamp) / 1000;
+        if (dtSec >= 0.8 && segKm >= 0.003) {
+          speedKmh = Math.min(180, (segKm / dtSec) * 3600);
+        }
       }
     }
 
@@ -583,6 +588,19 @@ export function buildTripTelemetry(
       Number(speedKmh.toFixed(1)),
       altM,
     ]);
+  }
+
+  // Scale cumulative distance axis proportionally when road-matched distance differs from chord sum
+  if (
+    typeof resolvedTotalDistanceKm === 'number' &&
+    resolvedTotalDistanceKm > 0 &&
+    cumDistKm > 0 &&
+    Math.abs(resolvedTotalDistanceKm - cumDistKm) > 0.02
+  ) {
+    const scale = resolvedTotalDistanceKm / cumDistKm;
+    for (const pt of raw) {
+      pt[1] = Number((pt[1] * scale).toFixed(2));
+    }
   }
 
   // Downsample to <= 320 samples to keep D1 JSON compact

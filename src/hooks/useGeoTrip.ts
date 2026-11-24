@@ -12,11 +12,13 @@ import {
 } from '../utils/calculations';
 import { formatCoordFallback, reverseGeocodeStreet } from '../utils/geocoding';
 import {
+  getCurrentPositionSample,
   isNativeApp,
   startLocationWatcher,
   type LocationSample,
   type WatchHandle,
 } from '../utils/locationProvider';
+import { resolveRoadRouteAndDistance, routeRoadSegment } from '../utils/roadRouting';
 
 export type TripScreenMode = 'allow-off' | 'oled-pocket' | 'keep-awake';
 
@@ -50,6 +52,8 @@ export function useGeoTrip({
   const watchHandleRef = useRef<WatchHandle | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const lastPersistMsRef = useRef<number>(0);
+  const velocityAnchorRef = useRef<{ lat: number; lng: number; timestamp: number } | null>(null);
+  const lastMovedAtRef = useRef<number>(0);
   const activeTripRef = useRef<ActiveTripState | null>(activeTrip);
   activeTripRef.current = activeTrip;
 
@@ -104,58 +108,119 @@ export function useGeoTrip({
     (sample: LocationSample, forcePersist = false) => {
       const { latitude, longitude, accuracy, speed, altitude } = sample;
       setGpsAccuracy(Math.round(accuracy));
-      setGpsError(null);
+      if (accuracy > 80) {
+        setGpsError(`Akurasi GPS lemah (±${Math.round(accuracy)}m). Menunggu sinyal lebih akurat...`);
+      } else {
+        setGpsError(null);
+      }
 
-      // Filter noisy GPS readings (> 65m accuracy)
-      if (accuracy > 65) return;
+      const currentSnap = activeTripRef.current;
+      // Allow very first point even with coarse accuracy; reject > 120m once tracking started
+      if (accuracy > 120 && (currentSnap?.points.length ?? 0) > 0) return;
 
       const now = sample.timestamp || Date.now();
-      const rawSpeedKmh = speed !== null && speed >= 0 ? speed * 3.6 : null;
+      const rawSpeedKmh =
+        speed !== null && Number.isFinite(speed) && speed >= 0 ? speed * 3.6 : null;
+
+      let sparseGapToSnap: {
+        tripId: string;
+        from: GeoPoint;
+        to: GeoPoint;
+        straightKm: number;
+      } | null = null;
 
       setActiveTrip((prev) => {
         if (!prev || prev.status !== 'recording') return prev;
         const pts = prev.points;
         const last = pts[pts.length - 1];
-        let addedKm = 0;
-        let computedSpeedKmh = rawSpeedKmh ?? prev.currentSpeedKmh;
 
+        let distKm = 0;
         if (last) {
-          const distKm = haversineKm(last.lat, last.lng, latitude, longitude);
-          const dtHours = Math.max(0.0001, (now - last.timestamp) / 3600_000);
-          const impliedSpeed = distKm / dtHours;
-
+          distKm = haversineKm(last.lat, last.lng, latitude, longitude);
+          const dtHours = Math.max(1 / 3600, (now - last.timestamp) / 3600_000);
+          const impliedFromLast = distKm / dtHours;
           // Reject impossible GPS teleport spikes (> 210 km/h)
-          if (impliedSpeed > 210) return prev;
+          if (impliedFromLast > 210 && distKm > 0.05) return prev;
+        }
 
-          // Ignore micro-jitter under 12 meters
-          if (distKm < 0.012 && pts.length > 0) {
-            return {
-              ...prev,
-              currentSpeedKmh: rawSpeedKmh ?? 0,
-              updatedAt: now,
-            };
+        // Compute real-time speed cleanly using hardware speed or adaptive displacement velocity
+        let computedSpeedKmh = prev.currentSpeedKmh;
+        if (rawSpeedKmh !== null) {
+          computedSpeedKmh = rawSpeedKmh < 1.2 ? 0 : Math.min(180, rawSpeedKmh);
+          if (computedSpeedKmh >= 1.5) {
+            lastMovedAtRef.current = now;
+            velocityAnchorRef.current = { lat: latitude, lng: longitude, timestamp: now };
           }
-
-          addedKm = distKm;
-          if (rawSpeedKmh === null) {
-            computedSpeedKmh = Math.min(180, impliedSpeed);
+        } else {
+          const anchor = velocityAnchorRef.current ?? last;
+          if (!anchor) {
+            velocityAnchorRef.current = { lat: latitude, lng: longitude, timestamp: now };
+            computedSpeedKmh = 0;
+          } else {
+            const dtSec = (now - anchor.timestamp) / 1000;
+            const noiseKm = Math.max(0.004, Math.min(0.018, (accuracy * 0.45) / 1000));
+            const anchorDistKm = haversineKm(anchor.lat, anchor.lng, latitude, longitude);
+            if (dtSec >= 1) {
+              if (anchorDistKm >= noiseKm) {
+                const instantKmh = (anchorDistKm / dtSec) * 3600;
+                if (instantKmh <= 210) {
+                  computedSpeedKmh =
+                    prev.currentSpeedKmh > 1
+                      ? 0.65 * instantKmh + 0.35 * prev.currentSpeedKmh
+                      : instantKmh;
+                  computedSpeedKmh = Math.min(180, computedSpeedKmh);
+                  lastMovedAtRef.current = now;
+                }
+                velocityAnchorRef.current = { lat: latitude, lng: longitude, timestamp: now };
+              } else if (now - lastMovedAtRef.current >= 5500) {
+                computedSpeedKmh = 0;
+                velocityAnchorRef.current = { lat: latitude, lng: longitude, timestamp: now };
+              }
+            }
           }
         }
+
+        // Sub-8m micro-displacement: still update live speed/maxSpeed without adding duplicate point
+        if (last && distKm < 0.008) {
+          return {
+            ...prev,
+            currentSpeedKmh: Number(computedSpeedKmh.toFixed(1)),
+            maxSpeedKmh: Math.max(prev.maxSpeedKmh, Number(computedSpeedKmh.toFixed(1))),
+            updatedAt: now,
+          };
+        }
+
+        const effectiveSpeedMs =
+          speed !== null && Number.isFinite(speed) && speed >= 0
+            ? speed
+            : computedSpeedKmh > 0
+            ? computedSpeedKmh / 3.6
+            : 0;
 
         const newPoint: GeoPoint = {
           lat: latitude,
           lng: longitude,
           timestamp: now,
-          speed,
+          speed: effectiveSpeedMs,
           altitude,
           accuracy,
         };
 
+        if (last && distKm >= 0.08) {
+          sparseGapToSnap = {
+            tripId: prev.id,
+            from: last,
+            to: newPoint,
+            straightKm: distKm,
+          };
+        }
+
+        const roundedSpeed = Number(computedSpeedKmh.toFixed(1));
         const updated: ActiveTripState = {
           ...prev,
-          distanceKm: prev.distanceKm + addedKm,
-          currentSpeedKmh: computedSpeedKmh,
-          maxSpeedKmh: Math.max(prev.maxSpeedKmh, computedSpeedKmh),
+          distanceKm: prev.distanceKm + (last ? distKm : 0),
+          currentSpeedKmh: roundedSpeed,
+          maxSpeedKmh: Math.max(prev.maxSpeedKmh, roundedSpeed),
           points: [...pts, newPoint],
           updatedAt: now,
         };
@@ -167,6 +232,59 @@ export function useGeoTrip({
 
         return updated;
       });
+
+      // Asynchronously snap wide GPS gaps (e.g., after waking screen in PWA) to actual streets
+      if (sparseGapToSnap) {
+        const gap = sparseGapToSnap as {
+          tripId: string;
+          from: GeoPoint;
+          to: GeoPoint;
+          straightKm: number;
+        };
+        void routeRoadSegment(gap.from, gap.to).then((roadSeg) => {
+          if (!roadSeg) return;
+          setActiveTrip((curr) => {
+            if (!curr || curr.id !== gap.tripId || curr.status !== 'recording') return curr;
+            const toIdx = curr.points.findIndex(
+              (pt) => pt.timestamp === gap.to.timestamp && pt.lat === gap.to.lat
+            );
+            if (toIdx <= 0) return curr;
+            const prevPt = curr.points[toIdx - 1];
+            if (prevPt.timestamp !== gap.from.timestamp) return curr;
+
+            const innerCoords = roadSeg.coords.slice(1, -1);
+            if (innerCoords.length === 0) return curr;
+
+            const totalSpanMs = Math.max(1, gap.to.timestamp - gap.from.timestamp);
+            const interpolated: GeoPoint[] = innerCoords.map((c, idx) => ({
+              lat: c[0],
+              lng: c[1],
+              timestamp: Math.round(
+                gap.from.timestamp +
+                  ((idx + 1) / (innerCoords.length + 1)) * totalSpanMs
+              ),
+              speed: gap.to.speed ?? null,
+              altitude: gap.to.altitude ?? gap.from.altitude ?? null,
+            }));
+
+            const deltaKm = roadSeg.distanceKm - gap.straightKm;
+            const nextPts = [
+              ...curr.points.slice(0, toIdx),
+              ...interpolated,
+              ...curr.points.slice(toIdx),
+            ];
+
+            const snapped: ActiveTripState = {
+              ...curr,
+              distanceKm: Math.max(0, curr.distanceKm + deltaKm),
+              points: nextPts,
+              updatedAt: Date.now(),
+            };
+            void onPersistActiveTrip(snapped);
+            return snapped;
+          });
+        });
+      }
     },
     [onPersistActiveTrip]
   );
@@ -189,25 +307,10 @@ export function useGeoTrip({
         void acquireWakeLock();
       }
 
-      if (!isNativeApp() && 'geolocation' in navigator) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) =>
-            appendPositionSample(
-              {
-                latitude: pos.coords.latitude,
-                longitude: pos.coords.longitude,
-                accuracy: pos.coords.accuracy,
-                speed: pos.coords.speed,
-                altitude: pos.coords.altitude,
-                timestamp: pos.timestamp || Date.now(),
-              },
-              true
-            ),
-          () => {
-            // watchPosition handles retry
-          },
-          { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
-        );
+      if (!isNativeApp()) {
+        void getCurrentPositionSample(10000).then((sample) => {
+          if (sample) appendPositionSample(sample, true);
+        });
         setWatchRestartSeq((s) => s + 1);
       }
     };
@@ -230,7 +333,7 @@ export function useGeoTrip({
     };
   }, [screenMode, acquireWakeLock, appendPositionSample, onPersistActiveTrip]);
 
-  // Update elapsed duration ticker (automatically pauses interval while screen/tab is hidden)
+  // Update elapsed duration ticker & zero out stale speedometer when stationary
   useEffect(() => {
     if (!activeTrip) {
       setElapsedSec(0);
@@ -247,6 +350,19 @@ export function useGeoTrip({
         now - activeTrip.startedAt - activeTrip.pausedAccumulatedMs
       );
       setElapsedSec(Math.floor(ms / 1000));
+
+      if (
+        activeTrip.status === 'recording' &&
+        activeTrip.currentSpeedKmh > 0 &&
+        lastMovedAtRef.current > 0 &&
+        Date.now() - lastMovedAtRef.current >= 6000
+      ) {
+        setActiveTrip((prev) =>
+          prev && prev.status === 'recording' && prev.currentSpeedKmh > 0
+            ? { ...prev, currentSpeedKmh: 0 }
+            : prev
+        );
+      }
     };
 
     computeElapsed();
@@ -287,8 +403,8 @@ export function useGeoTrip({
 
     void startLocationWatcher(
       {
-        maximumAgeMs: screenMode === 'allow-off' ? 5000 : 3000,
-        distanceFilterMeters: 8,
+        maximumAgeMs: 0,
+        distanceFilterMeters: 0,
       },
       (sample) => {
         if (!cancelled) appendPositionSample(sample, false);
@@ -314,7 +430,6 @@ export function useGeoTrip({
   }, [
     activeTrip?.status,
     activeTrip?.id,
-    screenMode,
     watchRestartSeq,
     appendPositionSample,
   ]);
@@ -345,6 +460,10 @@ export function useGeoTrip({
         points: initialPoints,
         updatedAt: now,
       };
+      velocityAnchorRef.current = initialPosition
+        ? { lat: initialPosition.lat, lng: initialPosition.lng, timestamp: now }
+        : null;
+      lastMovedAtRef.current = now;
       setActiveTrip(newTrip);
       if (screenMode !== 'allow-off') {
         await acquireWakeLock();
@@ -367,42 +486,38 @@ export function useGeoTrip({
         return;
       }
 
-      // Auto-grab immediate initial position & street name
-      if ('geolocation' in navigator) {
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const p: GeoPoint = {
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              timestamp: pos.timestamp || Date.now(),
-              speed: pos.coords.speed,
-              altitude: pos.coords.altitude,
-              accuracy: pos.coords.accuracy,
-            };
-            setGpsAccuracy(Math.round(pos.coords.accuracy));
-            setActiveTrip((prev) => {
-              if (!prev || prev.id !== newTrip.id || prev.points.length > 0) {
-                return prev;
-              }
-              const withStart = { ...prev, points: [p], updatedAt: Date.now() };
-              void onPersistActiveTrip(withStart);
-              return withStart;
-            });
-            void reverseGeocodeStreet(p.lat, p.lng).then((addr) => {
-              setActiveTrip((prev) => {
-                if (!prev || prev.id !== newTrip.id || prev.startAddress) return prev;
-                const updated = { ...prev, startAddress: addr, updatedAt: Date.now() };
-                void onPersistActiveTrip(updated);
-                return updated;
-              });
-            });
-          },
-          () => {
-            // watchPosition handles fallback errors
-          },
-          { enableHighAccuracy: true, timeout: 10000 }
-        );
-      }
+      // Auto-grab immediate initial position & street name (works on both native iOS & PWA)
+      void getCurrentPositionSample(10000).then((sample) => {
+        if (!sample) return;
+        const p: GeoPoint = {
+          lat: sample.latitude,
+          lng: sample.longitude,
+          timestamp: sample.timestamp || Date.now(),
+          speed: sample.speed,
+          altitude: sample.altitude,
+          accuracy: sample.accuracy,
+        };
+        setGpsAccuracy(Math.round(sample.accuracy));
+        if (!velocityAnchorRef.current) {
+          velocityAnchorRef.current = { lat: p.lat, lng: p.lng, timestamp: p.timestamp };
+        }
+        setActiveTrip((prev) => {
+          if (!prev || prev.id !== newTrip.id || prev.points.length > 0) {
+            return prev;
+          }
+          const withStart = { ...prev, points: [p], updatedAt: Date.now() };
+          void onPersistActiveTrip(withStart);
+          return withStart;
+        });
+        void reverseGeocodeStreet(p.lat, p.lng).then((addr) => {
+          setActiveTrip((prev) => {
+            if (!prev || prev.id !== newTrip.id || prev.startAddress) return prev;
+            const updated = { ...prev, startAddress: addr, updatedAt: Date.now() };
+            void onPersistActiveTrip(updated);
+            return updated;
+          });
+        });
+      });
     },
     [activeVehicleId, screenMode, acquireWakeLock, releaseWakeLock, onPersistActiveTrip]
   );
@@ -445,8 +560,19 @@ export function useGeoTrip({
     });
   }, [screenMode, acquireWakeLock, onPersistActiveTrip]);
 
+  const previewRoadRoute = useCallback(async () => {
+    const current = activeTripRef.current;
+    if (!current) return null;
+    return resolveRoadRouteAndDistance(current.points, 5000);
+  }, []);
+
   const stopAndSaveTrip = useCallback(
-    async (overrideTitle?: string, notes?: string, overrideDistanceKm?: number) => {
+    async (
+      overrideTitle?: string,
+      notes?: string,
+      overrideDistanceKm?: number,
+      preResolvedRoad?: { distanceKm: number; encodedPolyline: string; snappedToRoad: boolean } | null
+    ) => {
       if (!activeTrip) return;
       await releaseWakeLock();
       const now = Date.now();
@@ -459,12 +585,25 @@ export function useGeoTrip({
         now - activeTrip.startedAt - activeTrip.pausedAccumulatedMs - extraPause
       );
       const durationSec = Math.round(totalMs / 1000);
+
+      // Snap GPS trace to real street network & compute road-network distance
+      const roadResult =
+        preResolvedRoad ??
+        (activeTrip.points.length >= 2
+          ? await resolveRoadRouteAndDistance(activeTrip.points, 5000)
+          : null);
+
+      const roadOrChordDist =
+        roadResult && roadResult.distanceKm > 0
+          ? roadResult.distanceKm
+          : activeTrip.distanceKm;
+
       const distanceKm =
         typeof overrideDistanceKm === 'number' &&
         Number.isFinite(overrideDistanceKm) &&
         overrideDistanceKm >= 0
           ? Number(overrideDistanceKm.toFixed(2))
-          : Number(activeTrip.distanceKm.toFixed(2));
+          : Number(roadOrChordDist.toFixed(2));
       const avgSpeedKmh =
         durationSec > 0 ? Number(((distanceKm / durationSec) * 3600).toFixed(1)) : 0;
 
@@ -491,7 +630,9 @@ export function useGeoTrip({
           : Promise.resolve(activeTrip.startAddress ?? formatCoordFallback(endLat, endLng)),
       ]);
 
-      const telemetry = buildTripTelemetry(activeTrip.points, activeTrip.startedAt);
+      const telemetry = buildTripTelemetry(activeTrip.points, activeTrip.startedAt, distanceKm);
+      const finalEncodedPolyline =
+        roadResult?.encodedPolyline || encodeGeoPoints(activeTrip.points);
 
       const record: TripRecord = {
         id: activeTrip.id,
@@ -506,7 +647,7 @@ export function useGeoTrip({
         maxSpeedKmh: Number(activeTrip.maxSpeedKmh.toFixed(1)),
         estimatedFuelLiters,
         estimatedCost,
-        encodedPolyline: encodeGeoPoints(activeTrip.points),
+        encodedPolyline: finalEncodedPolyline,
         startLat,
         startLng,
         endLat,
@@ -603,6 +744,7 @@ export function useGeoTrip({
     pauseTrip,
     resumeTrip,
     stopAndSaveTrip,
+    previewRoadRoute,
     discardTrip,
     simulateDemoMovement,
   };

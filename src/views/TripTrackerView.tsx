@@ -41,8 +41,11 @@ import {
   reverseGeocodeStreet,
   suggestTripTitle,
 } from '../utils/geocoding';
+import { getCurrentPositionSample } from '../utils/locationProvider';
+import type { RoadRouteResult } from '../utils/roadRouting';
 import { IosSheetDialog } from '../components/IosSheetDialog';
 import { TripDetailView } from '../components/TripDetailView';
+import { TripMap } from '../components/TripMap';
 
 interface TripTrackerViewProps {
   activeTrip: ActiveTripState | null;
@@ -68,8 +71,10 @@ interface TripTrackerViewProps {
   onStopAndSaveTrip: (
     overrideTitle?: string,
     notes?: string,
-    overrideDistanceKm?: number
+    overrideDistanceKm?: number,
+    preResolvedRoad?: { distanceKm: number; encodedPolyline: string; snappedToRoad: boolean } | null
   ) => Promise<TripRecord | undefined>;
+  onPreviewRoadRoute: () => Promise<RoadRouteResult | null>;
   onDiscardTrip: () => Promise<void>;
   onSimulateMove: () => Promise<void>;
   onUpdateTrip: (trip: TripRecord) => Promise<void>;
@@ -123,6 +128,7 @@ export function TripTrackerView({
   onPauseTrip,
   onResumeTrip,
   onStopAndSaveTrip,
+  onPreviewRoadRoute,
   onDiscardTrip,
   onSimulateMove,
   onUpdateTrip,
@@ -163,6 +169,9 @@ export function TripTrackerView({
   const [saveDistance, setSaveDistance] = useState('');
   const [saveNotes, setSaveNotes] = useState('');
   const [savingTrip, setSavingTrip] = useState(false);
+  const [snappingRoad, setSnappingRoad] = useState(false);
+  const [resolvedRoad, setResolvedRoad] = useState<RoadRouteResult | null>(null);
+  const distanceEditedRef = useRef(false);
 
   const detailTrip = useMemo(
     () => (detailTripId ? trips.find((t) => t.id === detailTripId) ?? null : null),
@@ -217,26 +226,18 @@ export function TripTrackerView({
   }, [filteredTrips]);
 
   const detectCurrentRoad = () => {
-    if (!('geolocation' in navigator)) {
-      setLocHint('Browser tidak mendukung GPS.');
-      return;
-    }
     setDetectingLoc(true);
     setLocHint(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        const address = await reverseGeocodeStreet(lat, lng);
-        setDetectedPos({ lat, lng, address });
-        setDetectingLoc(false);
-      },
-      () => {
+    void getCurrentPositionSample(8000).then(async (sample) => {
+      if (!sample) {
         setDetectingLoc(false);
         setLocHint('GPS belum terkunci. Anda tetap bisa mulai dan GPS akan menyusul.');
-      },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 8000 }
-    );
+        return;
+      }
+      const address = await reverseGeocodeStreet(sample.latitude, sample.longitude);
+      setDetectedPos({ lat: sample.latitude, lng: sample.longitude, address });
+      setDetectingLoc(false);
+    });
   };
 
   const openStartModal = () => {
@@ -309,7 +310,22 @@ export function TripTrackerView({
     setSaveTitle(activeTrip.title);
     setSaveDistance(activeTrip.distanceKm.toFixed(2));
     setSaveNotes('');
+    setResolvedRoad(null);
+    distanceEditedRef.current = false;
     setSaveDialogOpen(true);
+
+    if (activeTrip.points.length >= 2) {
+      setSnappingRoad(true);
+      void onPreviewRoadRoute()
+        .then((res) => {
+          if (!res) return;
+          setResolvedRoad(res);
+          if (res.snappedToRoad && !distanceEditedRef.current && res.distanceKm > 0) {
+            setSaveDistance(res.distanceKm.toFixed(2));
+          }
+        })
+        .finally(() => setSnappingRoad(false));
+    }
   };
 
   const handleConfirmSave = async (e: FormEvent<HTMLFormElement>) => {
@@ -320,7 +336,8 @@ export function TripTrackerView({
       const saved = await onStopAndSaveTrip(
         saveTitle,
         saveNotes,
-        Number.isFinite(parsedDist) && parsedDist >= 0 ? parsedDist : undefined
+        Number.isFinite(parsedDist) && parsedDist >= 0 ? parsedDist : undefined,
+        resolvedRoad
       );
       setSaveDialogOpen(false);
       if (saved) {
@@ -424,6 +441,19 @@ export function TripTrackerView({
               <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: 'var(--ios-green)' }} />
               <span className="truncate">Dari: {activeTrip.startAddress}</span>
             </div>
+          )}
+
+          {activeTrip.points.length > 0 && (
+            <TripMap
+              points={activeTrip.points}
+              fuelStations={fuelStations}
+              liveMarker={{
+                lat: activeTrip.points[activeTrip.points.length - 1].lat,
+                lng: activeTrip.points[activeTrip.points.length - 1].lng,
+              }}
+              heightClass="h-44"
+              paused={pocketShieldOpen}
+            />
           )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -959,9 +989,20 @@ export function TripTrackerView({
             </div>
 
             <div>
-              <label htmlFor={`${saveFormId}-dist`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
-                Jarak Tempuh (km)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor={`${saveFormId}-dist`} className="block text-[13px] font-medium" style={{ color: 'var(--ios-secondary)' }}>
+                  Jarak Tempuh (km)
+                </label>
+                {snappingRoad ? (
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--ios-blue)' }}>
+                    Mencocokkan jalan peta...
+                  </span>
+                ) : resolvedRoad?.snappedToRoad ? (
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--ios-green)' }}>
+                    ✓ Sesuai rute jalan peta
+                  </span>
+                ) : null}
+              </div>
               <input
                 id={`${saveFormId}-dist`}
                 type="number"
@@ -969,11 +1010,14 @@ export function TripTrackerView({
                 min="0"
                 required
                 value={saveDistance}
-                onChange={(e) => setSaveDistance(e.target.value)}
+                onChange={(e) => {
+                  distanceEditedRef.current = true;
+                  setSaveDistance(e.target.value);
+                }}
                 className="ios-input tabular-nums"
               />
               <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
-                Otomatis dari GPS. Jika tadi layar dimatikan di jalan berkelok, Anda bisa menyesuaikan angka km ini sesuai odometer kendaraan.
+                Otomatis mengikuti jalan raya di peta (OSRM). Anda tetap bisa mengedit angka km ini bila ingin mencocokkan persis dengan odometer.
               </p>
             </div>
 
