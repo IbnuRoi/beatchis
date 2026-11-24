@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { Vehicle, VehicleType } from '../types/models';
+import { parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
 import { IosSheetDialog } from './IosSheetDialog';
 
 interface VehicleSheetProps {
@@ -28,9 +29,11 @@ export function VehicleSheet({
   const [fuelType, setFuelType] = useState('Pertamax (RON 92)');
   const [tankCapacity, setTankCapacity] = useState('40');
   const [initialOdometer, setInitialOdometer] = useState('0');
+  const tankInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    tankInputRef.current?.setCustomValidity('');
     if (editingVehicle) {
       setName(editingVehicle.name);
       setBrandModel(editingVehicle.brandModel);
@@ -53,6 +56,12 @@ export function VehicleSheet({
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
+    const parsedTank = parseDecimalInput(tankCapacity);
+    if (tankInputRef.current) {
+      tankInputRef.current.setCustomValidity(
+        Number.isNaN(parsedTank) || parsedTank < 1 ? 'Kapasitas tangki minimal 1 liter.' : ''
+      );
+    }
     if (!form.checkValidity()) {
       const firstInvalid = form.querySelector(':invalid') as HTMLElement | null;
       firstInvalid?.focus();
@@ -68,7 +77,7 @@ export function VehicleSheet({
       plateNumber: plateNumber.trim().toUpperCase(),
       type,
       fuelType,
-      tankCapacity: Number(tankCapacity) || 40,
+      tankCapacity: Number.isFinite(parsedTank) && parsedTank >= 1 ? Number(parsedTank.toFixed(2)) : 40,
       initialOdometer: Number(initialOdometer) || 0,
       createdAt: editingVehicle?.createdAt ?? now,
       updatedAt: now,
@@ -163,13 +172,17 @@ export function VehicleSheet({
                 Kapasitas Tangki (L)
               </label>
               <input
+                ref={tankInputRef}
                 id={`${formId}-tank`}
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min={1}
-                step="0.1"
+                autoComplete="off"
                 value={tankCapacity}
-                onChange={(e) => setTankCapacity(e.target.value)}
+                onChange={(e) => {
+                  e.currentTarget.setCustomValidity('');
+                  setTankCapacity(sanitizeDecimalInput(e.target.value, 2));
+                }}
+                placeholder="4,2 atau 40"
                 className="ios-input tabular-nums"
               />
             </div>

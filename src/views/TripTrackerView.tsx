@@ -35,6 +35,8 @@ import {
   formatMonthYear,
   formatNumber,
   formatTimeShort,
+  parseDecimalInput,
+  sanitizeDecimalInput,
 } from '../utils/calculations';
 import {
   formatCoordFallback,
@@ -344,7 +346,7 @@ export function TripTrackerView({
     e.preventDefault();
     setSavingTrip(true);
     try {
-      const parsedDist = parseFloat(saveDistance);
+      const parsedDist = parseDecimalInput(saveDistance);
       const saved = await onStopAndSaveTrip(
         saveTitle,
         saveNotes,
@@ -1017,14 +1019,14 @@ export function TripTrackerView({
               </div>
               <input
                 id={`${saveFormId}-dist`}
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 required
                 value={saveDistance}
                 onChange={(e) => {
                   distanceEditedRef.current = true;
-                  setSaveDistance(e.target.value);
+                  setSaveDistance(sanitizeDecimalInput(e.target.value, 2));
                 }}
                 className="ios-input tabular-nums"
               />

@@ -65,6 +65,43 @@ export function formatNumber(num: number, decimals = 1): string {
   }).format(num);
 }
 
+/**
+ * Parse a decimal string that may use either `,` (iPhone ID/EU keyboard) or `.`
+ * as the decimal separator.
+ */
+export function parseDecimalInput(raw: string): number {
+  const cleaned = raw.trim().replace(/\s+/g, '').replace(',', '.');
+  if (!cleaned || !/^\d*(?:\.\d*)?$/.test(cleaned) || cleaned === '.') {
+    return NaN;
+  }
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+/**
+ * Keep only digits and a single `,` or `.` decimal separator so users on iOS
+ * keyboards (which only show `,`) and desktop keyboards can both type decimals naturally.
+ */
+export function sanitizeDecimalInput(raw: string, maxDecimals = 2): string {
+  let result = '';
+  let seenSep = false;
+  let decimalsCount = 0;
+
+  for (const ch of raw) {
+    if (ch >= '0' && ch <= '9') {
+      if (seenSep) {
+        if (decimalsCount >= maxDecimals) continue;
+        decimalsCount++;
+      }
+      result += ch;
+    } else if ((ch === ',' || ch === '.') && !seenSep) {
+      seenSep = true;
+      result += result.length === 0 ? `0${ch}` : ch;
+    }
+  }
+  return result;
+}
+
 export function formatEfficiency(
   kmPerLiter: number | null,
   unit: EfficiencyUnit

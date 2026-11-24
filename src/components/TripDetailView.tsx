@@ -21,6 +21,8 @@ import {
   formatIDR,
   formatNumber,
   formatTimeShort,
+  parseDecimalInput,
+  sanitizeDecimalInput,
 } from '../utils/calculations';
 import { formatCoordFallback } from '../utils/geocoding';
 import { IosSheetDialog } from './IosSheetDialog';
@@ -93,7 +95,11 @@ export function TripDetailView({
     e.preventDefault();
     setSaving(true);
     try {
-      const dist = Math.max(0, Number(parseFloat(editDistance).toFixed(2)) || trip.distanceKm);
+      const parsedDist = parseDecimalInput(editDistance);
+      const dist =
+        Number.isFinite(parsedDist) && parsedDist >= 0
+          ? Number(parsedDist.toFixed(2))
+          : trip.distanceKm;
       const eff = avgKmPerLiter && avgKmPerLiter > 0 ? avgKmPerLiter : 12;
       const price = lastPricePerLiter && lastPricePerLiter > 0 ? lastPricePerLiter : 12950;
       const estimatedFuelLiters = Number((dist / eff).toFixed(2));
@@ -414,12 +420,12 @@ export function TripDetailView({
               </label>
               <input
                 id={`${editFormId}-dist`}
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
                 required
                 value={editDistance}
-                onChange={(e) => setEditDistance(e.target.value)}
+                onChange={(e) => setEditDistance(sanitizeDecimalInput(e.target.value, 2))}
                 className="ios-input tabular-nums"
               />
             </div>

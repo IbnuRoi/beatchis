@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { MapPin, Settings2, Trash2 } from 'lucide-react';
 import type { FuelLog, Vehicle } from '../types/models';
+import { parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
 import { getFuelPrice } from '../utils/fuelPrices';
 import { FuelTypeSelect } from './FuelTypeSelect';
 import { IosSheetDialog } from './IosSheetDialog';
@@ -57,9 +58,11 @@ export function AddFuelSheet({
   const [locLoading, setLocLoading] = useState(false);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const litersInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    litersInputRef.current?.setCustomValidity('');
     if (editingLog) {
       const dt = toLocalDateAndTime(editingLog.date);
       setDatePart(dt.date);
@@ -99,11 +102,12 @@ export function AddFuelSheet({
 
   const applyNewPrice = (nextPrice: number) => {
     setPricePerLiter(String(nextPrice));
-    const l = parseFloat(liters);
-    const t = parseFloat(totalCost);
+    const l = parseDecimalInput(liters);
+    const t = parseDecimalInput(totalCost);
     if (Number.isFinite(l) && l > 0) {
       setTotalCost(String(Math.round(l * nextPrice)));
     } else if (Number.isFinite(t) && t > 0) {
+      litersInputRef.current?.setCustomValidity('');
       setLiters((t / nextPrice).toFixed(2));
     }
   };
@@ -121,9 +125,11 @@ export function AddFuelSheet({
   };
 
   const handleLitersChange = (val: string) => {
-    setLiters(val);
-    const l = parseFloat(val);
-    const p = parseFloat(pricePerLiter);
+    const sanitized = sanitizeDecimalInput(val, 2);
+    litersInputRef.current?.setCustomValidity('');
+    setLiters(sanitized);
+    const l = parseDecimalInput(sanitized);
+    const p = parseDecimalInput(pricePerLiter);
     if (Number.isFinite(l) && Number.isFinite(p) && l > 0 && p > 0) {
       setTotalCost(String(Math.round(l * p)));
     }
@@ -131,22 +137,24 @@ export function AddFuelSheet({
 
   const handleTotalChange = (val: string) => {
     setTotalCost(val);
-    const t = parseFloat(val);
-    const p = parseFloat(pricePerLiter);
+    const t = parseDecimalInput(val);
+    const p = parseDecimalInput(pricePerLiter);
     if (Number.isFinite(t) && Number.isFinite(p) && t > 0 && p > 0) {
+      litersInputRef.current?.setCustomValidity('');
       setLiters((t / p).toFixed(2));
     }
   };
 
   const handlePriceChange = (val: string) => {
     setPricePerLiter(val);
-    const p = parseFloat(val);
-    const l = parseFloat(liters);
-    const t = parseFloat(totalCost);
+    const p = parseDecimalInput(val);
+    const l = parseDecimalInput(liters);
+    const t = parseDecimalInput(totalCost);
     if (Number.isFinite(p) && p > 0) {
       if (Number.isFinite(l) && l > 0) {
         setTotalCost(String(Math.round(l * p)));
       } else if (Number.isFinite(t) && t > 0) {
+        litersInputRef.current?.setCustomValidity('');
         setLiters((t / p).toFixed(2));
       }
     }
@@ -176,13 +184,19 @@ export function AddFuelSheet({
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
+    const parsedLiters = parseDecimalInput(liters);
+    if (litersInputRef.current) {
+      litersInputRef.current.setCustomValidity(
+        Number.isNaN(parsedLiters) || parsedLiters < 0.1 ? 'Isi jumlah liter minimal 0,1 L.' : ''
+      );
+    }
     if (!form.checkValidity()) {
       const firstInvalid = form.querySelector(':invalid') as HTMLElement | null;
       firstInvalid?.focus();
       form.reportValidity();
       return;
     }
-    if (!vehicle) return;
+    if (!vehicle || !Number.isFinite(parsedLiters)) return;
 
     setSubmitting(true);
     try {
@@ -193,7 +207,7 @@ export function AddFuelSheet({
         vehicleId: vehicle.id,
         date: Number.isNaN(combined.getTime()) ? now : combined.toISOString(),
         odometer: Number(odometer),
-        liters: Number(parseFloat(liters).toFixed(2)),
+        liters: Number(parsedLiters.toFixed(2)),
         pricePerLiter: Number(pricePerLiter),
         totalCost: Number(totalCost),
         fuelType,
@@ -361,18 +375,18 @@ export function AddFuelSheet({
                 Jumlah (Liter) *
               </label>
               <input
+                ref={litersInputRef}
                 id={`${formId}-liters`}
                 name="liters"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min={0.1}
-                step="0.01"
+                autoComplete="off"
                 required
                 value={liters}
                 onChange={(e) => handleLitersChange(e.target.value)}
                 data-error={`${formId}-liters-err`}
                 className="ios-input tabular-nums"
-                placeholder="20.00"
+                placeholder="20,00"
               />
               <div id={`${formId}-liters-err`} className="error-msg">
                 <span role="img" aria-label="Error">⚠️</span> Isi jumlah liter minimal 0,1 L.
