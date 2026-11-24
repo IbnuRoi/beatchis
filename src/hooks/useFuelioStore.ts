@@ -39,6 +39,7 @@ import {
   enqueueSyncMutation,
   getLocalAuthUnlocked,
   getPendingSyncMutations,
+  getSessionProfile,
   getSessionUserId,
   loadAllData,
   removePendingSyncMutations,
@@ -53,6 +54,7 @@ import {
   saveVehicle,
   setActiveVehicleId,
   setLocalAuthUnlocked,
+  setSessionProfile,
   setSessionUserId,
   syncChannel,
 } from '../utils/db';
@@ -149,6 +151,7 @@ export function useFuelioStore() {
     } catch (err) {
       if (err instanceof ApiHttpError && err.status === 401) {
         await setLocalAuthUnlocked(false);
+        await setSessionProfile(null);
         setAuth((prev) => ({
           ...prev,
           authenticated: false,
@@ -221,6 +224,7 @@ export function useFuelioStore() {
     } catch (err) {
       if (err instanceof ApiHttpError && err.status === 401) {
         await setLocalAuthUnlocked(false);
+        await setSessionProfile(null);
         setAuth((prev) => ({
           ...prev,
           authenticated: false,
@@ -244,6 +248,10 @@ export function useFuelioStore() {
           await refreshFromLocal();
         }
         await setSessionUserId(me.userId);
+        await setSessionProfile({
+          displayName: me.displayName,
+          username: me.username,
+        });
         await setLocalAuthUnlocked(true);
         setAuth({
           checked: true,
@@ -260,6 +268,7 @@ export function useFuelioStore() {
         void syncWithCloud();
       } else {
         await setLocalAuthUnlocked(false);
+        await setSessionProfile(null);
         setAuth({
           checked: true,
           authenticated: false,
@@ -278,13 +287,18 @@ export function useFuelioStore() {
         return;
       }
       // Network error (offline) — allow offline access only if previously authenticated
-      const unlocked = await getLocalAuthUnlocked();
-      const savedUserId = await getSessionUserId();
+      const [unlocked, savedUserId, savedProfile] = await Promise.all([
+        getLocalAuthUnlocked(),
+        getSessionUserId(),
+        getSessionProfile(),
+      ]);
       setAuth({
         checked: true,
         authenticated: unlocked,
         offlineUnlocked: unlocked,
         userId: savedUserId ?? undefined,
+        username: savedProfile?.username,
+        displayName: savedProfile?.displayName,
         configured: true,
       });
     }
@@ -344,6 +358,10 @@ export function useFuelioStore() {
         await refreshFromLocal();
       }
       await setSessionUserId(res.userId);
+      await setSessionProfile({
+        displayName: res.displayName,
+        username: res.username,
+      });
       await setLocalAuthUnlocked(true);
       setAuth({
         checked: true,
@@ -369,6 +387,7 @@ export function useFuelioStore() {
       // ignore if offline
     }
     await setLocalAuthUnlocked(false);
+    await setSessionProfile(null);
     setAuth({
       checked: true,
       authenticated: false,

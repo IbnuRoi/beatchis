@@ -330,6 +330,27 @@ export async function setSessionUserId(userId: string | null): Promise<void> {
   }
 }
 
+export interface CachedSessionProfile {
+  displayName?: string;
+  username?: string;
+}
+
+export async function getSessionProfile(): Promise<CachedSessionProfile | null> {
+  const db = await getDB();
+  const val = await db.get('meta', 'sessionProfile');
+  if (!val || typeof val !== 'object') return null;
+  return val as CachedSessionProfile;
+}
+
+export async function setSessionProfile(profile: CachedSessionProfile | null): Promise<void> {
+  const db = await getDB();
+  if (profile && (profile.displayName || profile.username)) {
+    await db.put('meta', profile, 'sessionProfile');
+  } else {
+    await db.delete('meta', 'sessionProfile');
+  }
+}
+
 export async function enqueueSyncMutation(mutation: SyncMutation): Promise<void> {
   const db = await getDB();
   await db.put('syncQueue', mutation);

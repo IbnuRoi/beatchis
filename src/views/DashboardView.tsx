@@ -31,6 +31,7 @@ import {
 } from '../utils/calculations';
 
 interface DashboardViewProps {
+  userDisplayName?: string;
   vehicles: Vehicle[];
   activeVehicle: Vehicle | undefined;
   stats: VehicleStatsSummary;
@@ -49,6 +50,7 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({
+  userDisplayName,
   vehicles,
   activeVehicle,
   stats,
@@ -77,6 +79,11 @@ export function DashboardView({
           <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight leading-tight">
             Ringkasan
           </h1>
+          {userDisplayName && (
+            <p className="text-[14px] sm:text-[15px] font-medium mt-0.5 truncate" style={{ color: 'var(--ios-secondary)' }}>
+              Halo, <span className="font-semibold" style={{ color: 'var(--ios-text)' }}>{userDisplayName}</span>
+            </p>
+          )}
         </div>
 
         {vehicles.length > 0 && (

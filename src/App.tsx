@@ -113,6 +113,7 @@ export function App() {
         <div key={activeTab} className="page-transition">
           {activeTab === 'dashboard' && (
           <DashboardView
+            userDisplayName={store.auth.displayName || store.auth.username}
             vehicles={store.vehicles}
             activeVehicle={store.activeVehicle}
             stats={store.stats}
