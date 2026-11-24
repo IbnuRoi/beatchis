@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   BarChart3,
   Fuel,
@@ -27,15 +27,26 @@ export function TabBar({ activeTab, onSelect, hasActiveTrip }: TabBarProps) {
     0,
     ITEMS.findIndex((item) => item.id === activeTab)
   );
+  const prevIndexRef = useRef(activeIndex);
+  const [isGliding, setIsGliding] = useState(false);
+
+  useEffect(() => {
+    if (prevIndexRef.current === activeIndex) return;
+    prevIndexRef.current = activeIndex;
+    setIsGliding(true);
+    const timer = window.setTimeout(() => setIsGliding(false), 210);
+    return () => window.clearTimeout(timer);
+  }, [activeIndex]);
 
   return (
     <nav
       aria-label="Navigasi Utama"
       className="fixed bottom-0 inset-x-0 z-30 pointer-events-none px-2.5 sm:px-4 pb-[calc(env(safe-area-inset-bottom,0px)+12px)]"
     >
-      <div className="pointer-events-auto max-w-md md:max-w-lg mx-auto rounded-[28px] ios-floating-nav">
+      <div className="pointer-events-auto max-w-md md:max-w-lg mx-auto rounded-[30px] ios-floating-nav">
         <ul
           className="nav-pill-list"
+          data-gliding={isGliding ? 'true' : 'false'}
           style={{ '--active-index': activeIndex } as CSSProperties}
         >
           {ITEMS.map((item) => {
@@ -50,7 +61,7 @@ export function TabBar({ activeTab, onSelect, hasActiveTrip }: TabBarProps) {
                   type="button"
                   onClick={() => onSelect(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className="nav-pill-btn active:scale-95"
+                  className="nav-pill-btn"
                   style={{
                     color: isActive ? 'var(--ios-blue)' : 'var(--ios-secondary)',
                     fontWeight: isActive ? 700 : 500,
@@ -66,7 +77,7 @@ export function TabBar({ activeTab, onSelect, hasActiveTrip }: TabBarProps) {
                       />
                     )}
                   </span>
-                  <span className="leading-none">{item.label}</span>
+                  <span className="nav-pill-label">{item.label}</span>
                 </button>
               </li>
             );
