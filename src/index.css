@@ -1015,10 +1015,14 @@ dialog.ios-calendar-dialog[open] {
   }
 }
 
-/* Beatchis Midnight Indigo & Cool Slate Leaflet Map Theme */
+/* Beatchis Midnight Indigo & Cool Slate Leaflet Map Theme (100% Free OSM Tiles + CSS Palette) */
 .beatchis-map {
   background-color: #e6ecf7;
   font-family: var(--font-sans);
+}
+
+.beatchis-map-light .leaflet-tile-pane {
+  filter: saturate(0.8) contrast(0.97) brightness(1.01) hue-rotate(6deg);
 }
 
 .beatchis-map-dark {
@@ -1026,7 +1030,7 @@ dialog.ios-calendar-dialog[open] {
 }
 
 .beatchis-map-dark .leaflet-tile-pane {
-  filter: brightness(1.08) contrast(1.05) saturate(1.18) hue-rotate(6deg);
+  filter: invert(100%) hue-rotate(198deg) brightness(0.92) contrast(1.1) saturate(0.55);
 }
 
 .beatchis-map .leaflet-control-zoom {

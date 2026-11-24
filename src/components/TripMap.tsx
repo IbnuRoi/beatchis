@@ -18,10 +18,7 @@ interface TripMapProps {
   paused?: boolean;
 }
 
-const LIGHT_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-const DARK_TILE_URL =
-  'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
 function detectDarkTheme(): boolean {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
@@ -124,11 +121,9 @@ export function TripMap({
       attributionControl: true,
     });
 
-    const initialUrl = detectDarkTheme() ? DARK_TILE_URL : LIGHT_TILE_URL;
-    const tileLayer = L.tileLayer(initialUrl, {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
-      maxZoom: 20,
+    const tileLayer = L.tileLayer(OSM_TILE_URL, {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      maxZoom: 19,
     }).addTo(map);
 
     const group = L.layerGroup().addTo(map);
@@ -143,12 +138,6 @@ export function TripMap({
       layerGroupRef.current = null;
     };
   }, [interactive]);
-
-  // Swap tile theme seamlessly when user switches Light / Dark theme
-  useEffect(() => {
-    if (!tileLayerRef.current) return;
-    tileLayerRef.current.setUrl(isDark ? DARK_TILE_URL : LIGHT_TILE_URL);
-  }, [isDark]);
 
   useEffect(() => {
     if (paused || !isVisible) return;
