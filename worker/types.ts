@@ -2,11 +2,59 @@ export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   ENVIRONMENT?: string;
+  ADMIN_USERNAME?: string;
   ADMIN_PASSWORD?: string;
   AUTH_SECRET?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;
   ALLOWED_EMAIL?: string;
+}
+
+export type UserRole = 'admin' | 'user';
+
+export interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  password_hash: string;
+  password_salt: string;
+  is_active: number;
+  token_version: number;
+  last_seen_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RetentionPolicy {
+  enabled: boolean;
+  tripsDays: number;
+  fuelLogsDays: number;
+  expensesDays: number;
+  completedRemindersDays: number;
+  minFullTanksPerVehicle: number;
+  lastRunAt?: string;
+  lastSummary?: {
+    tripsDeleted: number;
+    fuelLogsDeleted: number;
+    expensesDeleted: number;
+    remindersDeleted: number;
+  };
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  lastSeenAt: string | null;
+  createdAt: string;
+  vehicleCount: number;
+  fuelLogCount: number;
+  expenseCount: number;
+  tripCount: number;
+  totalTripKm: number;
 }
 
 export type VehicleType = 'car' | 'motorcycle';

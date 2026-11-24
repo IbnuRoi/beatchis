@@ -15,11 +15,13 @@ import {
   Receipt,
   RefreshCw,
   Share,
+  Shield,
   Smartphone,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { AdminUsersView } from './AdminUsersView';
 import type { ThemePreference } from '../hooks/useTheme';
 import { getFuelPrice } from '../utils/fuelPrices';
 import type {
@@ -77,6 +79,7 @@ interface MoreAndSettingsViewProps {
     reminders: Reminder[];
   }) => Promise<void>;
   onLoadSampleData: () => Promise<void>;
+  onWipeLogsOnly: () => Promise<void>;
   onWipeAllData: () => Promise<void>;
 }
 
@@ -113,9 +116,11 @@ export function MoreAndSettingsView({
   onLogout,
   onImportJson,
   onLoadSampleData,
+  onWipeLogsOnly,
   onWipeAllData,
 }: MoreAndSettingsViewProps) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [adminViewOpen, setAdminViewOpen] = useState(false);
 
   const handleDownloadCSV = () => {
     const csv = exportLogsToCSV(vehicles, allFuelLogs, allExpenses, allTrips);
@@ -174,6 +179,15 @@ export function MoreAndSettingsView({
     }
   };
 
+  if (adminViewOpen && auth.role === 'admin') {
+    return (
+      <AdminUsersView
+        onBack={() => setAdminViewOpen(false)}
+        onWipeMyLogs={onWipeLogsOnly}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <header className="pt-1">
@@ -184,6 +198,33 @@ export function MoreAndSettingsView({
           Lainnya
         </h1>
       </header>
+
+      {/* Admin Exclusive Panel Launcher */}
+      {auth.role === 'admin' && (
+        <section>
+          <button
+            type="button"
+            onClick={() => setAdminViewOpen(true)}
+            className="w-full ios-card p-4 flex items-center justify-between gap-3 text-left active:opacity-80"
+            style={{ borderColor: 'var(--ios-blue)' }}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl btn-primary flex items-center justify-center shrink-0 shadow-sm">
+                <Shield size={20} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[15px] font-bold truncate">
+                  Panel Admin — {auth.displayName ?? 'Haudi'}
+                </div>
+                <div className="text-[12px] truncate" style={{ color: 'var(--ios-secondary)' }}>
+                  Buat akun user, pantau aktivitas, &amp; atur hapus log otomatis
+                </div>
+              </div>
+            </div>
+            <ChevronRight size={18} style={{ color: 'var(--ios-blue)' }} className="shrink-0" />
+          </button>
+        </section>
+      )}
 
       {statusMsg && (
         <div
@@ -501,18 +542,19 @@ export function MoreAndSettingsView({
               />
               <div className="min-w-0">
                 <div className="text-[14px] font-semibold truncate">
+                  {auth.displayName ? `${auth.displayName} (@${auth.username})` : 'Akun Beatchis'}
+                  {auth.role === 'admin' ? ' • Admin' : ''}
+                </div>
+                <div className="text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
                   {!isOnline
                     ? 'Offline — Antrean Lokal Aktif'
                     : isSyncing
                     ? 'Menyinkronkan ke Cloudflare D1...'
-                    : 'Terhubung ke Cloudflare D1'}
-                </div>
-                <div className="text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
-                  {pendingSyncCount > 0
+                    : pendingSyncCount > 0
                     ? `${pendingSyncCount} perubahan menunggu koneksi`
                     : settings.lastSyncedAt
                     ? `Terakhir sync: ${new Date(settings.lastSyncedAt).toLocaleString('id-ID')}`
-                    : `Mode: ${auth.method === 'cf-access' ? 'Cloudflare Access' : 'Sesi Pribadi'}`}
+                    : 'Terhubung ke Cloudflare D1'}
                 </div>
               </div>
             </div>

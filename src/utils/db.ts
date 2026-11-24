@@ -96,28 +96,8 @@ export async function ensureSeededIfEmpty(): Promise<void> {
   const db = await getDB();
   const initialized = await db.get('meta', 'initialized');
   if (initialized) return;
-
-  const existingVehicles = await db.getAll('vehicles');
-  if (existingVehicles.length === 0) {
-    const seed = createSeedData();
-    const tx = db.transaction(
-      ['vehicles', 'fuelLogs', 'expenses', 'trips', 'reminders', 'meta'],
-      'readwrite'
-    );
-    await Promise.all([
-      ...seed.vehicles.map((v) => tx.objectStore('vehicles').put(v)),
-      ...seed.fuelLogs.map((f) => tx.objectStore('fuelLogs').put(f)),
-      ...seed.expenses.map((e) => tx.objectStore('expenses').put(e)),
-      ...seed.trips.map((t) => tx.objectStore('trips').put(t)),
-      ...seed.reminders.map((r) => tx.objectStore('reminders').put(r)),
-      tx.objectStore('meta').put(seed.vehicles[0].id, 'activeVehicleId'),
-      tx.objectStore('meta').put(DEFAULT_SETTINGS, 'settings'),
-      tx.objectStore('meta').put(true, 'initialized'),
-    ]);
-    await tx.done;
-  } else {
-    await db.put('meta', true, 'initialized');
-  }
+  // Multi-user clean start: do not auto-inject fake demo logs on fresh accounts
+  await db.put('meta', true, 'initialized');
 }
 
 export async function loadAllData(): Promise<FullSnapshot> {
@@ -298,6 +278,23 @@ export async function resetToSampleData(): Promise<void> {
   await replaceAllData(seed);
 }
 
+export async function clearLogsOnly(): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(
+    ['fuelLogs', 'expenses', 'trips', 'reminders', 'meta'],
+    'readwrite'
+  );
+  await Promise.all([
+    tx.objectStore('fuelLogs').clear(),
+    tx.objectStore('expenses').clear(),
+    tx.objectStore('trips').clear(),
+    tx.objectStore('reminders').clear(),
+    tx.objectStore('meta').delete('activeTrip'),
+  ]);
+  await tx.done;
+  notifyLocalChange('clear-logs');
+}
+
 export async function clearAllData(): Promise<void> {
   const db = await getDB();
   const tx = db.transaction(
@@ -316,6 +313,21 @@ export async function clearAllData(): Promise<void> {
   ]);
   await tx.done;
   notifyLocalChange('clear-all');
+}
+
+export async function getSessionUserId(): Promise<string | null> {
+  const db = await getDB();
+  const val = await db.get('meta', 'sessionUserId');
+  return typeof val === 'string' && val ? val : null;
+}
+
+export async function setSessionUserId(userId: string | null): Promise<void> {
+  const db = await getDB();
+  if (userId) {
+    await db.put('meta', userId, 'sessionUserId');
+  } else {
+    await db.delete('meta', 'sessionUserId');
+  }
 }
 
 export async function enqueueSyncMutation(mutation: SyncMutation): Promise<void> {

@@ -1,5 +1,6 @@
 import {
   BellRing,
+  Car,
   ChevronRight,
   Droplets,
   Fuel,
@@ -39,6 +40,7 @@ interface DashboardViewProps {
   reminders: Reminder[];
   recentExpenses: ExpenseLog[];
   onSelectVehicle: (id: string) => void;
+  onAddVehicle: () => void;
   onAddFuel: () => void;
   onAddExpense: () => void;
   onOpenTrips: () => void;
@@ -55,6 +57,7 @@ export function DashboardView({
   recentTrips,
   reminders,
   onSelectVehicle,
+  onAddVehicle,
   onAddFuel,
   onAddExpense,
   onOpenTrips,
@@ -86,6 +89,30 @@ export function DashboardView({
           </div>
         )}
       </header>
+
+      {/* First-time Onboarding Prompt for Fresh Users */}
+      {vehicles.length === 0 && (
+        <section className="ios-card p-4 space-y-3" style={{ borderColor: 'var(--ios-blue)' }}>
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl btn-primary flex items-center justify-center shrink-0">
+              <Car size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-bold">Tambahkan Kendaraan Pertama</h2>
+              <p className="text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
+                Buat profil motor atau mobil Anda terlebih dahulu untuk mulai mencatat BBM dan Trip GPS.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onAddVehicle}
+            className="w-full py-2.5 rounded-xl btn-primary text-[14px] font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Plus size={16} /> Tambah Kendaraan Sekarang
+          </button>
+        </section>
+      )}
 
       {/* Quick Action Buttons (iPhone Style) */}
       <section aria-label="Aksi Cepat" className="grid grid-cols-3 gap-2 sm:gap-3">

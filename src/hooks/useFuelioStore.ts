@@ -13,6 +13,7 @@ import type {
 import {
   ApiHttpError,
   clearAllCloudData,
+  clearLogsCloudData,
   fetchAuthMe,
   fetchCloudSnapshot,
   loginWithPassword,
@@ -27,6 +28,7 @@ import {
 } from '../utils/calculations';
 import {
   clearAllData,
+  clearLogsOnly,
   clearPendingSyncMutations,
   DEFAULT_SETTINGS,
   deleteExpense,
@@ -37,6 +39,7 @@ import {
   enqueueSyncMutation,
   getLocalAuthUnlocked,
   getPendingSyncMutations,
+  getSessionUserId,
   loadAllData,
   removePendingSyncMutations,
   replaceAllData,
@@ -50,6 +53,7 @@ import {
   saveVehicle,
   setActiveVehicleId,
   setLocalAuthUnlocked,
+  setSessionUserId,
   syncChannel,
 } from '../utils/db';
 
@@ -184,6 +188,9 @@ export function useFuelioStore() {
         if (cloud.activeTrip !== undefined) {
           await saveActiveTrip(cloud.activeTrip);
         }
+        if (cloud.settings) {
+          await saveSettings({ ...DEFAULT_SETTINGS, ...cloud.settings });
+        }
         await refreshFromLocal();
       } else if (localSnap.vehicles.length > 0) {
         await replaceAllCloudData({
@@ -196,6 +203,17 @@ export function useFuelioStore() {
         if (localSnap.activeVehicleId) {
           await pushMetaValue('activeVehicleId', localSnap.activeVehicleId);
         }
+      } else {
+        await replaceAllData({
+          vehicles: [],
+          fuelLogs: [],
+          expenses: [],
+          trips: [],
+          reminders: [],
+          activeVehicleId: null,
+        });
+        await saveActiveTrip(null);
+        await refreshFromLocal();
       }
 
       setCloudError(null);
@@ -218,13 +236,24 @@ export function useFuelioStore() {
   const checkAuthAndSync = useCallback(async () => {
     try {
       const me = await fetchAuthMe();
-      if (me.authenticated) {
+      if (me.authenticated && me.userId) {
+        const prevUserId = await getSessionUserId();
+        if (prevUserId && prevUserId !== me.userId) {
+          await clearPendingSyncMutations();
+          await clearAllData();
+          await refreshFromLocal();
+        }
+        await setSessionUserId(me.userId);
         await setLocalAuthUnlocked(true);
         setAuth({
           checked: true,
           authenticated: true,
           offlineUnlocked: false,
           method: me.method,
+          userId: me.userId,
+          username: me.username,
+          displayName: me.displayName,
+          role: me.role,
           subject: me.subject,
           configured: me.configured,
         });
@@ -250,14 +279,16 @@ export function useFuelioStore() {
       }
       // Network error (offline) — allow offline access only if previously authenticated
       const unlocked = await getLocalAuthUnlocked();
+      const savedUserId = await getSessionUserId();
       setAuth({
         checked: true,
         authenticated: unlocked,
         offlineUnlocked: unlocked,
+        userId: savedUserId ?? undefined,
         configured: true,
       });
     }
-  }, [syncWithCloud]);
+  }, [refreshFromLocal, syncWithCloud]);
 
   useEffect(() => {
     void refreshFromLocal();
@@ -304,20 +335,31 @@ export function useFuelioStore() {
   );
 
   const login = useCallback(
-    async (password: string) => {
-      const res = await loginWithPassword(password);
+    async (username: string, password: string) => {
+      const res = await loginWithPassword(username, password);
+      const prevUserId = await getSessionUserId();
+      if (prevUserId && prevUserId !== res.userId) {
+        await clearPendingSyncMutations();
+        await clearAllData();
+        await refreshFromLocal();
+      }
+      await setSessionUserId(res.userId);
       await setLocalAuthUnlocked(true);
       setAuth({
         checked: true,
         authenticated: res.authenticated,
         offlineUnlocked: false,
         method: res.method,
+        userId: res.userId,
+        username: res.username,
+        displayName: res.displayName,
+        role: res.role,
         subject: res.subject,
         configured: true,
       });
       await syncWithCloud();
     },
-    [syncWithCloud]
+    [refreshFromLocal, syncWithCloud]
   );
 
   const logout = useCallback(async () => {
@@ -647,6 +689,15 @@ export function useFuelioStore() {
     }
   }, [auth.authenticated, refreshFromLocal]);
 
+  const wipeLogsOnly = useCallback(async () => {
+    await clearPendingSyncMutations();
+    await clearLogsOnly();
+    await refreshFromLocal();
+    if (auth.authenticated && (typeof navigator === 'undefined' || navigator.onLine)) {
+      await clearLogsCloudData();
+    }
+  }, [auth.authenticated, refreshFromLocal]);
+
   const wipeAllData = useCallback(async () => {
     await clearPendingSyncMutations();
     await clearAllData();
@@ -695,6 +746,7 @@ export function useFuelioStore() {
     updateSettings,
     importSnapshot,
     loadSampleData,
+    wipeLogsOnly,
     wipeAllData,
   };
 }

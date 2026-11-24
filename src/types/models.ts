@@ -185,13 +185,74 @@ export type SyncMutation =
       queuedAt: number;
     };
 
+export type UserRole = 'admin' | 'user';
+
 export interface AuthState {
   checked: boolean;
   authenticated: boolean;
   offlineUnlocked: boolean;
   method?: 'session' | 'bearer' | 'cf-access';
+  userId?: string;
+  username?: string;
+  displayName?: string;
+  role?: UserRole;
   subject?: string;
   configured: boolean;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  lastSeenAt: string | null;
+  createdAt: string;
+  vehicleCount: number;
+  fuelLogCount: number;
+  expenseCount: number;
+  tripCount: number;
+  totalTripKm: number;
+}
+
+export interface RetentionPolicy {
+  enabled: boolean;
+  tripsDays: number;
+  fuelLogsDays: number;
+  expensesDays: number;
+  completedRemindersDays: number;
+  minFullTanksPerVehicle: number;
+  lastRunAt?: string;
+  lastSummary?: {
+    tripsDeleted: number;
+    fuelLogsDeleted: number;
+    expensesDeleted: number;
+    remindersDeleted: number;
+  };
+}
+
+export interface AdminOverviewData {
+  users: AdminUserSummary[];
+  totals: {
+    totalUsers: number;
+    activeUsers: number;
+    totalVehicles: number;
+    totalFuelLogs: number;
+    totalExpenses: number;
+    totalTrips: number;
+    totalTripKm: number;
+    approxDbBytes: number;
+    freeDbLimitBytes: number;
+  };
+  retentionPolicy: RetentionPolicy;
+}
+
+export interface RetentionCleanupResult {
+  skipped: boolean;
+  tripsDeleted: number;
+  fuelLogsDeleted: number;
+  expensesDeleted: number;
+  remindersDeleted: number;
 }
 
 export type AppTab = 'dashboard' | 'fuel' | 'trips' | 'stats' | 'more';

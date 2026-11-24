@@ -18,6 +18,10 @@
     }
   ],
   "vars": {
-    "ENVIRONMENT": "production"
+    "ENVIRONMENT": "production",
+    "ADMIN_USERNAME": "haudi"
+  },
+  "triggers": {
+    "crons": ["0 19 * * *"]
   }
 }

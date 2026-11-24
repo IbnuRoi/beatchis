@@ -4,24 +4,29 @@ import { Lock, ShieldCheck, WifiOff } from 'lucide-react';
 interface AuthGateProps {
   configured: boolean;
   isOnline: boolean;
-  onLogin: (password: string) => Promise<void>;
+  onLogin: (username: string, password: string) => Promise<void>;
 }
 
 export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!username.trim()) {
+      setError('Masukkan username akun Anda.');
+      return;
+    }
     if (!password.trim()) {
-      setError('Masukkan password pribadi Anda.');
+      setError('Masukkan password akun Anda.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await onLogin(password);
+      await onLogin(username.trim(), password);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk.');
     } finally {
@@ -55,7 +60,7 @@ export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
           </div>
           <h1 className="text-[28px] font-bold tracking-tight">Beatchis</h1>
           <p className="text-[14px]" style={{ color: 'var(--ios-secondary)' }}>
-            Akses terkunci khusus pemilik. Data tersinkron ke Cloudflare D1.
+            Masuk dengan akun Beatchis Anda. Data tersinkron pribadi ke Cloudflare D1.
           </p>
         </div>
 
@@ -81,11 +86,33 @@ export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
 
           <div>
             <label
+              htmlFor="auth-username"
+              className="block text-[13px] font-medium mb-1.5"
+              style={{ color: 'var(--ios-secondary)' }}
+            >
+              Username
+            </label>
+            <input
+              id="auth-username"
+              type="text"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="Contoh: haudi"
+              className="ios-input"
+              disabled={submitting || !isOnline}
+            />
+          </div>
+
+          <div>
+            <label
               htmlFor="auth-password"
               className="block text-[13px] font-medium mb-1.5"
               style={{ color: 'var(--ios-secondary)' }}
             >
-              Password Akses
+              Password
             </label>
             <input
               id="auth-password"
@@ -93,7 +120,7 @@ export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Masukkan password pribadi"
+              placeholder="Masukkan password akun"
               className="ios-input"
               disabled={submitting || !isOnline}
             />
@@ -111,9 +138,13 @@ export function AuthGate({ configured, isOnline, onLogin }: AuthGateProps) {
             className="w-full py-3 rounded-xl btn-primary font-semibold text-[15px] flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50"
           >
             <ShieldCheck size={18} />
-            {submitting ? 'Memverifikasi...' : 'Buka Aplikasi'}
+            {submitting ? 'Memverifikasi...' : 'Masuk ke Aplikasi'}
           </button>
         </form>
+
+        <p className="text-center text-[12px]" style={{ color: 'var(--ios-secondary)' }}>
+          Akun dibuat dan dikelola oleh Admin (Haudi). Setelah masuk, aplikasi otomatis bekerja offline & online.
+        </p>
       </div>
     </div>
   );

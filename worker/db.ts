@@ -1,14 +1,28 @@
+import { hashPassword, normalizeUsername, ADMIN_OWNER_ID } from './auth';
 import type {
+  AdminUserSummary,
   ExpenseLog,
   FuelLog,
   Reminder,
+  RetentionPolicy,
   SyncMutation,
   TripRecord,
+  UserRole,
   Vehicle,
 } from './types';
 
+export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
+  enabled: true,
+  tripsDays: 180,
+  fuelLogsDays: 365,
+  expensesDays: 365,
+  completedRemindersDays: 90,
+  minFullTanksPerVehicle: 2,
+};
+
 interface VehicleRow {
   id: string;
+  user_id: string;
   name: string;
   brand_model: string;
   plate_number: string;
@@ -22,6 +36,7 @@ interface VehicleRow {
 
 interface FuelLogRow {
   id: string;
+  user_id: string;
   vehicle_id: string;
   date: string;
   odometer: number;
@@ -41,6 +56,7 @@ interface FuelLogRow {
 
 interface ExpenseRow {
   id: string;
+  user_id: string;
   vehicle_id: string;
   date: string;
   category: string;
@@ -54,6 +70,7 @@ interface ExpenseRow {
 
 interface TripRow {
   id: string;
+  user_id: string;
   vehicle_id: string;
   title: string;
   category: string;
@@ -80,6 +97,7 @@ interface TripRow {
 
 interface ReminderRow {
   id: string;
+  user_id: string;
   vehicle_id: string;
   title: string;
   type: 'odometer' | 'date' | 'both';
@@ -209,15 +227,15 @@ function mapReminder(r: ReminderRow): Reminder {
   };
 }
 
-export async function fetchSnapshot(db: D1Database) {
+export async function fetchSnapshot(db: D1Database, userId: string) {
   const [vehiclesRes, fuelRes, expensesRes, tripsRes, remindersRes, metaRes] =
     await db.batch([
-      db.prepare('SELECT * FROM vehicles ORDER BY created_at ASC'),
-      db.prepare('SELECT * FROM fuel_logs ORDER BY date DESC'),
-      db.prepare('SELECT * FROM expenses ORDER BY date DESC'),
-      db.prepare('SELECT * FROM trips ORDER BY started_at DESC'),
-      db.prepare('SELECT * FROM reminders ORDER BY created_at ASC'),
-      db.prepare("SELECT key, value_json FROM app_meta WHERE key NOT LIKE '\\_%' ESCAPE '\\'"),
+      db.prepare('SELECT * FROM vehicles WHERE user_id = ? ORDER BY created_at ASC').bind(userId),
+      db.prepare('SELECT * FROM fuel_logs WHERE user_id = ? ORDER BY date DESC').bind(userId),
+      db.prepare('SELECT * FROM expenses WHERE user_id = ? ORDER BY date DESC').bind(userId),
+      db.prepare('SELECT * FROM trips WHERE user_id = ? ORDER BY started_at DESC').bind(userId),
+      db.prepare('SELECT * FROM reminders WHERE user_id = ? ORDER BY created_at ASC').bind(userId),
+      db.prepare('SELECT key, value_json FROM user_meta WHERE user_id = ?').bind(userId),
     ]);
 
   const metaMap = new Map<string, unknown>();
@@ -242,11 +260,15 @@ export async function fetchSnapshot(db: D1Database) {
   };
 }
 
-function buildUpsertVehicleStmt(db: D1Database, v: Vehicle): D1PreparedStatement {
+function buildUpsertVehicleStmt(
+  db: D1Database,
+  userId: string,
+  v: Vehicle
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO vehicles (id, name, brand_model, plate_number, type, fuel_type, tank_capacity, initial_odometer, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO vehicles (id, user_id, name, brand_model, plate_number, type, fuel_type, tank_capacity, initial_odometer, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          brand_model = excluded.brand_model,
@@ -256,10 +278,11 @@ function buildUpsertVehicleStmt(db: D1Database, v: Vehicle): D1PreparedStatement
          tank_capacity = excluded.tank_capacity,
          initial_odometer = excluded.initial_odometer,
          updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= vehicles.updated_at`
+       WHERE vehicles.user_id = excluded.user_id AND excluded.updated_at >= vehicles.updated_at`
     )
     .bind(
       v.id,
+      userId,
       v.name,
       v.brandModel ?? '',
       v.plateNumber ?? '',
@@ -272,11 +295,15 @@ function buildUpsertVehicleStmt(db: D1Database, v: Vehicle): D1PreparedStatement
     );
 }
 
-function buildUpsertFuelLogStmt(db: D1Database, f: FuelLog): D1PreparedStatement {
+function buildUpsertFuelLogStmt(
+  db: D1Database,
+  userId: string,
+  f: FuelLog
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO fuel_logs (id, vehicle_id, date, odometer, liters, price_per_liter, total_cost, fuel_type, station_name, is_full_tank, is_missed_previous, lat, lng, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO fuel_logs (id, user_id, vehicle_id, date, odometer, liters, price_per_liter, total_cost, fuel_type, station_name, is_full_tank, is_missed_previous, lat, lng, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          date = excluded.date,
@@ -292,10 +319,11 @@ function buildUpsertFuelLogStmt(db: D1Database, f: FuelLog): D1PreparedStatement
          lng = excluded.lng,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= fuel_logs.updated_at`
+       WHERE fuel_logs.user_id = excluded.user_id AND excluded.updated_at >= fuel_logs.updated_at`
     )
     .bind(
       f.id,
+      userId,
       f.vehicleId,
       f.date,
       f.odometer,
@@ -314,11 +342,15 @@ function buildUpsertFuelLogStmt(db: D1Database, f: FuelLog): D1PreparedStatement
     );
 }
 
-function buildUpsertExpenseStmt(db: D1Database, e: ExpenseLog): D1PreparedStatement {
+function buildUpsertExpenseStmt(
+  db: D1Database,
+  userId: string,
+  e: ExpenseLog
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO expenses (id, vehicle_id, date, category, title, amount, odometer, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO expenses (id, user_id, vehicle_id, date, category, title, amount, odometer, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          date = excluded.date,
@@ -328,10 +360,11 @@ function buildUpsertExpenseStmt(db: D1Database, e: ExpenseLog): D1PreparedStatem
          odometer = excluded.odometer,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= expenses.updated_at`
+       WHERE expenses.user_id = excluded.user_id AND excluded.updated_at >= expenses.updated_at`
     )
     .bind(
       e.id,
+      userId,
       e.vehicleId,
       e.date,
       e.category,
@@ -344,11 +377,15 @@ function buildUpsertExpenseStmt(db: D1Database, e: ExpenseLog): D1PreparedStatem
     );
 }
 
-function buildUpsertTripStmt(db: D1Database, t: TripRecord): D1PreparedStatement {
+function buildUpsertTripStmt(
+  db: D1Database,
+  userId: string,
+  t: TripRecord
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO trips (id, vehicle_id, title, category, started_at, ended_at, duration_sec, distance_km, avg_speed_kmh, max_speed_kmh, estimated_fuel_liters, estimated_cost, encoded_polyline, start_lat, start_lng, end_lat, end_lng, start_address, end_address, telemetry_json, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO trips (id, user_id, vehicle_id, title, category, started_at, ended_at, duration_sec, distance_km, avg_speed_kmh, max_speed_kmh, estimated_fuel_liters, estimated_cost, encoded_polyline, start_lat, start_lng, end_lat, end_lng, start_address, end_address, telemetry_json, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          title = excluded.title,
@@ -371,10 +408,11 @@ function buildUpsertTripStmt(db: D1Database, t: TripRecord): D1PreparedStatement
          telemetry_json = excluded.telemetry_json,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= trips.updated_at`
+       WHERE trips.user_id = excluded.user_id AND excluded.updated_at >= trips.updated_at`
     )
     .bind(
       t.id,
+      userId,
       t.vehicleId,
       t.title,
       t.category,
@@ -400,11 +438,15 @@ function buildUpsertTripStmt(db: D1Database, t: TripRecord): D1PreparedStatement
     );
 }
 
-function buildUpsertReminderStmt(db: D1Database, r: Reminder): D1PreparedStatement {
+function buildUpsertReminderStmt(
+  db: D1Database,
+  userId: string,
+  r: Reminder
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO reminders (id, vehicle_id, title, type, due_odometer, interval_km, due_date, interval_days, last_completed_odometer, last_completed_date, is_completed, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO reminders (id, user_id, vehicle_id, title, type, due_odometer, interval_km, due_date, interval_days, last_completed_odometer, last_completed_date, is_completed, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          title = excluded.title,
@@ -417,10 +459,11 @@ function buildUpsertReminderStmt(db: D1Database, r: Reminder): D1PreparedStateme
          last_completed_date = excluded.last_completed_date,
          is_completed = excluded.is_completed,
          updated_at = excluded.updated_at
-       WHERE excluded.updated_at >= reminders.updated_at`
+       WHERE reminders.user_id = excluded.user_id AND excluded.updated_at >= reminders.updated_at`
     )
     .bind(
       r.id,
+      userId,
       r.vehicleId,
       r.title,
       r.type,
@@ -438,6 +481,7 @@ function buildUpsertReminderStmt(db: D1Database, r: Reminder): D1PreparedStateme
 
 export async function applySyncMutations(
   db: D1Database,
+  userId: string,
   mutations: SyncMutation[]
 ): Promise<number> {
   if (mutations.length === 0) return 0;
@@ -448,11 +492,11 @@ export async function applySyncMutations(
     if (m.action === 'delete') {
       if (m.entity === 'vehicles') {
         stmts.push(
-          db.prepare('DELETE FROM fuel_logs WHERE vehicle_id = ?').bind(m.targetId),
-          db.prepare('DELETE FROM expenses WHERE vehicle_id = ?').bind(m.targetId),
-          db.prepare('DELETE FROM trips WHERE vehicle_id = ?').bind(m.targetId),
-          db.prepare('DELETE FROM reminders WHERE vehicle_id = ?').bind(m.targetId),
-          db.prepare('DELETE FROM vehicles WHERE id = ?').bind(m.targetId)
+          db.prepare('DELETE FROM fuel_logs WHERE vehicle_id = ? AND user_id = ?').bind(m.targetId, userId),
+          db.prepare('DELETE FROM expenses WHERE vehicle_id = ? AND user_id = ?').bind(m.targetId, userId),
+          db.prepare('DELETE FROM trips WHERE vehicle_id = ? AND user_id = ?').bind(m.targetId, userId),
+          db.prepare('DELETE FROM reminders WHERE vehicle_id = ? AND user_id = ?').bind(m.targetId, userId),
+          db.prepare('DELETE FROM vehicles WHERE id = ? AND user_id = ?').bind(m.targetId, userId)
         );
       } else {
         const tableMap: Record<Exclude<typeof m.entity, 'vehicles'>, string> = {
@@ -462,26 +506,28 @@ export async function applySyncMutations(
           reminders: 'reminders',
         };
         const table = tableMap[m.entity];
-        stmts.push(db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(m.targetId));
+        stmts.push(
+          db.prepare(`DELETE FROM ${table} WHERE id = ? AND user_id = ?`).bind(m.targetId, userId)
+        );
       }
       continue;
     }
 
     switch (m.entity) {
       case 'vehicles':
-        stmts.push(buildUpsertVehicleStmt(db, m.payload));
+        stmts.push(buildUpsertVehicleStmt(db, userId, m.payload));
         break;
       case 'fuelLogs':
-        stmts.push(buildUpsertFuelLogStmt(db, m.payload));
+        stmts.push(buildUpsertFuelLogStmt(db, userId, m.payload));
         break;
       case 'expenses':
-        stmts.push(buildUpsertExpenseStmt(db, m.payload));
+        stmts.push(buildUpsertExpenseStmt(db, userId, m.payload));
         break;
       case 'trips':
-        stmts.push(buildUpsertTripStmt(db, m.payload));
+        stmts.push(buildUpsertTripStmt(db, userId, m.payload));
         break;
       case 'reminders':
-        stmts.push(buildUpsertReminderStmt(db, m.payload));
+        stmts.push(buildUpsertReminderStmt(db, userId, m.payload));
         break;
     }
   }
@@ -492,27 +538,32 @@ export async function applySyncMutations(
 
 export async function upsertMetaValue(
   db: D1Database,
+  userId: string,
   key: 'activeVehicleId' | 'activeTrip' | 'settings',
   value: unknown
 ): Promise<void> {
   if (value === null || value === undefined) {
-    await db.prepare('DELETE FROM app_meta WHERE key = ?').bind(key).run();
+    await db
+      .prepare('DELETE FROM user_meta WHERE user_id = ? AND key = ?')
+      .bind(userId, key)
+      .run();
     return;
   }
   await db
     .prepare(
-      `INSERT INTO app_meta (key, value_json, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET
+      `INSERT INTO user_meta (user_id, key, value_json, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET
          value_json = excluded.value_json,
          updated_at = excluded.updated_at`
     )
-    .bind(key, JSON.stringify(value), new Date().toISOString())
+    .bind(userId, key, JSON.stringify(value), new Date().toISOString())
     .run();
 }
 
 export async function replaceAllDataInD1(
   db: D1Database,
+  userId: string,
   data: {
     vehicles: Vehicle[];
     fuelLogs: FuelLog[];
@@ -523,16 +574,16 @@ export async function replaceAllDataInD1(
 ): Promise<void> {
   const stmts: D1PreparedStatement[] = [
     db.prepare('PRAGMA foreign_keys = ON'),
-    db.prepare('DELETE FROM reminders'),
-    db.prepare('DELETE FROM trips'),
-    db.prepare('DELETE FROM expenses'),
-    db.prepare('DELETE FROM fuel_logs'),
-    db.prepare('DELETE FROM vehicles'),
-    ...data.vehicles.map((v) => buildUpsertVehicleStmt(db, v)),
-    ...data.fuelLogs.map((f) => buildUpsertFuelLogStmt(db, f)),
-    ...data.expenses.map((e) => buildUpsertExpenseStmt(db, e)),
-    ...data.trips.map((t) => buildUpsertTripStmt(db, t)),
-    ...data.reminders.map((r) => buildUpsertReminderStmt(db, r)),
+    db.prepare('DELETE FROM reminders WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM trips WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM fuel_logs WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM vehicles WHERE user_id = ?').bind(userId),
+    ...data.vehicles.map((v) => buildUpsertVehicleStmt(db, userId, v)),
+    ...data.fuelLogs.map((f) => buildUpsertFuelLogStmt(db, userId, f)),
+    ...data.expenses.map((e) => buildUpsertExpenseStmt(db, userId, e)),
+    ...data.trips.map((t) => buildUpsertTripStmt(db, userId, t)),
+    ...data.reminders.map((r) => buildUpsertReminderStmt(db, userId, r)),
   ];
 
   const firstVehicleId = data.vehicles[0]?.id ?? null;
@@ -540,25 +591,434 @@ export async function replaceAllDataInD1(
     stmts.push(
       db
         .prepare(
-          `INSERT INTO app_meta (key, value_json, updated_at) VALUES (?, ?, ?)
-           ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+          `INSERT INTO user_meta (user_id, key, value_json, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
         )
-        .bind('activeVehicleId', JSON.stringify(firstVehicleId), new Date().toISOString())
+        .bind(userId, 'activeVehicleId', JSON.stringify(firstVehicleId), new Date().toISOString())
     );
   } else {
-    stmts.push(db.prepare('DELETE FROM app_meta WHERE key = ?').bind('activeVehicleId'));
+    stmts.push(
+      db.prepare('DELETE FROM user_meta WHERE user_id = ? AND key = ?').bind(userId, 'activeVehicleId')
+    );
   }
 
   await db.batch(stmts);
 }
 
-export async function clearAllDataInD1(db: D1Database): Promise<void> {
+export async function clearLogsInD1(db: D1Database, userId: string): Promise<void> {
   await db.batch([
-    db.prepare('DELETE FROM reminders'),
-    db.prepare('DELETE FROM trips'),
-    db.prepare('DELETE FROM expenses'),
-    db.prepare('DELETE FROM fuel_logs'),
-    db.prepare('DELETE FROM vehicles'),
-    db.prepare("DELETE FROM app_meta WHERE key IN ('activeVehicleId', 'activeTrip')"),
+    db.prepare('DELETE FROM reminders WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM trips WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM fuel_logs WHERE user_id = ?').bind(userId),
+    db.prepare("DELETE FROM user_meta WHERE user_id = ? AND key = 'activeTrip'").bind(userId),
+  ]);
+}
+
+export async function clearAllDataInD1(db: D1Database, userId: string): Promise<void> {
+  await db.batch([
+    db.prepare('DELETE FROM reminders WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM trips WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM fuel_logs WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM vehicles WHERE user_id = ?').bind(userId),
+    db
+      .prepare("DELETE FROM user_meta WHERE user_id = ? AND key IN ('activeVehicleId', 'activeTrip')")
+      .bind(userId),
+  ]);
+}
+
+// ---------- Retention Policy & Scheduled Cleanup ----------
+
+export async function getRetentionPolicy(db: D1Database): Promise<RetentionPolicy> {
+  const row = await db
+    .prepare('SELECT value_json FROM system_kv WHERE key = ?')
+    .bind('retention_policy')
+    .first<{ value_json: string }>();
+
+  if (!row) return { ...DEFAULT_RETENTION_POLICY };
+  try {
+    const parsed = JSON.parse(row.value_json) as Partial<RetentionPolicy>;
+    return {
+      ...DEFAULT_RETENTION_POLICY,
+      ...parsed,
+    };
+  } catch {
+    return { ...DEFAULT_RETENTION_POLICY };
+  }
+}
+
+export async function saveRetentionPolicy(
+  db: D1Database,
+  next: Partial<RetentionPolicy>
+): Promise<RetentionPolicy> {
+  const current = await getRetentionPolicy(db);
+  const merged: RetentionPolicy = {
+    ...current,
+    enabled: typeof next.enabled === 'boolean' ? next.enabled : current.enabled,
+    tripsDays: Math.max(7, Math.min(3650, Math.round(next.tripsDays ?? current.tripsDays))),
+    fuelLogsDays: Math.max(
+      30,
+      Math.min(3650, Math.round(next.fuelLogsDays ?? current.fuelLogsDays))
+    ),
+    expensesDays: Math.max(
+      30,
+      Math.min(3650, Math.round(next.expensesDays ?? current.expensesDays))
+    ),
+    completedRemindersDays: Math.max(
+      7,
+      Math.min(3650, Math.round(next.completedRemindersDays ?? current.completedRemindersDays))
+    ),
+    minFullTanksPerVehicle: Math.max(
+      1,
+      Math.min(10, Math.round(next.minFullTanksPerVehicle ?? current.minFullTanksPerVehicle))
+    ),
+    lastRunAt: next.lastRunAt ?? current.lastRunAt,
+    lastSummary: next.lastSummary ?? current.lastSummary,
+  };
+
+  await db
+    .prepare(
+      `INSERT INTO system_kv (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .bind('retention_policy', JSON.stringify(merged), new Date().toISOString())
+    .run();
+
+  return merged;
+}
+
+export async function runRetentionCleanup(
+  db: D1Database,
+  force = false
+): Promise<{
+  skipped: boolean;
+  tripsDeleted: number;
+  fuelLogsDeleted: number;
+  expensesDeleted: number;
+  remindersDeleted: number;
+}> {
+  const policy = await getRetentionPolicy(db);
+  if (!policy.enabled && !force) {
+    return {
+      skipped: true,
+      tripsDeleted: 0,
+      fuelLogsDeleted: 0,
+      expensesDeleted: 0,
+      remindersDeleted: 0,
+    };
+  }
+
+  const nowMs = Date.now();
+  const cutoffTripsIso = new Date(nowMs - policy.tripsDays * 86400_000).toISOString();
+  const cutoffFuelIso = new Date(nowMs - policy.fuelLogsDays * 86400_000).toISOString();
+  const cutoffExpIso = new Date(nowMs - policy.expensesDays * 86400_000).toISOString();
+  const cutoffRemIso = new Date(
+    nowMs - policy.completedRemindersDays * 86400_000
+  ).toISOString();
+
+  // 1. Protect latest N Full Tank fuel logs per (user_id, vehicle_id) so km/L & odometer baseline stay intact
+  const fuelCandidates = await db
+    .prepare(
+      `SELECT id, user_id, vehicle_id, date, is_full_tank
+       FROM fuel_logs
+       ORDER BY date DESC`
+    )
+    .all<{
+      id: string;
+      user_id: string;
+      vehicle_id: string;
+      date: string;
+      is_full_tank: number;
+    }>();
+
+  const keptFullCountByVehicle = new Map<string, number>();
+  const latestAnchorByVehicle = new Map<string, string>();
+  const fuelIdsToDelete: string[] = [];
+
+  for (const row of fuelCandidates.results ?? []) {
+    const vKey = `${row.user_id}:${row.vehicle_id}`;
+    if (!latestAnchorByVehicle.has(vKey)) {
+      latestAnchorByVehicle.set(vKey, row.date);
+    }
+    if (row.is_full_tank === 1) {
+      const count = keptFullCountByVehicle.get(vKey) ?? 0;
+      if (count < policy.minFullTanksPerVehicle) {
+        keptFullCountByVehicle.set(vKey, count + 1);
+        continue;
+      }
+    }
+    if (row.date < cutoffFuelIso) {
+      fuelIdsToDelete.push(row.id);
+    }
+  }
+
+  // 2. Protect trips newer than the latest fuel anchor per vehicle so current auto-odometer never recedes
+  const tripCandidates = await db
+    .prepare('SELECT id, user_id, vehicle_id, ended_at FROM trips WHERE ended_at < ?')
+    .bind(cutoffTripsIso)
+    .all<{ id: string; user_id: string; vehicle_id: string; ended_at: string }>();
+
+  const tripIdsToDelete: string[] = [];
+  for (const row of tripCandidates.results ?? []) {
+    const vKey = `${row.user_id}:${row.vehicle_id}`;
+    const anchorIso = latestAnchorByVehicle.get(vKey);
+    if (!anchorIso || row.ended_at <= anchorIso) {
+      tripIdsToDelete.push(row.id);
+    }
+  }
+
+  const stmts: D1PreparedStatement[] = [];
+  for (const id of tripIdsToDelete) {
+    stmts.push(db.prepare('DELETE FROM trips WHERE id = ?').bind(id));
+  }
+  for (const id of fuelIdsToDelete) {
+    stmts.push(db.prepare('DELETE FROM fuel_logs WHERE id = ?').bind(id));
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts);
+  }
+
+  const [expRes, remRes] = await db.batch([
+    db.prepare('DELETE FROM expenses WHERE date < ?').bind(cutoffExpIso),
+    db
+      .prepare('DELETE FROM reminders WHERE is_completed = 1 AND updated_at < ?')
+      .bind(cutoffRemIso),
+  ]);
+
+  const summary = {
+    tripsDeleted: tripIdsToDelete.length,
+    fuelLogsDeleted: fuelIdsToDelete.length,
+    expensesDeleted: expRes.meta?.changes ?? 0,
+    remindersDeleted: remRes.meta?.changes ?? 0,
+  };
+
+  await saveRetentionPolicy(db, {
+    lastRunAt: new Date().toISOString(),
+    lastSummary: summary,
+  });
+
+  return {
+    skipped: false,
+    ...summary,
+  };
+}
+
+// ---------- Admin Overview & User Management ----------
+
+export async function getAdminOverview(db: D1Database) {
+  const [usersRes, vehAggRes, fuelAggRes, expAggRes, tripAggRes, sizeRes, policy] =
+    await Promise.all([
+      db
+        .prepare(
+          'SELECT id, username, display_name, role, is_active, last_seen_at, created_at FROM users ORDER BY CASE WHEN role = \'admin\' THEN 0 ELSE 1 END, created_at ASC'
+        )
+        .all<{
+          id: string;
+          username: string;
+          display_name: string;
+          role: UserRole;
+          is_active: number;
+          last_seen_at: string | null;
+          created_at: string;
+        }>(),
+      db
+        .prepare('SELECT user_id, COUNT(*) AS cnt FROM vehicles GROUP BY user_id')
+        .all<{ user_id: string; cnt: number }>(),
+      db
+        .prepare('SELECT user_id, COUNT(*) AS cnt FROM fuel_logs GROUP BY user_id')
+        .all<{ user_id: string; cnt: number }>(),
+      db
+        .prepare('SELECT user_id, COUNT(*) AS cnt FROM expenses GROUP BY user_id')
+        .all<{ user_id: string; cnt: number }>(),
+      db
+        .prepare(
+          'SELECT user_id, COUNT(*) AS cnt, COALESCE(SUM(distance_km), 0) AS km FROM trips GROUP BY user_id'
+        )
+        .all<{ user_id: string; cnt: number; km: number }>(),
+      db
+        .prepare(
+          `SELECT
+             (SELECT COALESCE(SUM(LENGTH(encoded_polyline) + COALESCE(LENGTH(telemetry_json), 0) + 180), 0) FROM trips) +
+             (SELECT COUNT(*) * 260 FROM fuel_logs) +
+             (SELECT COUNT(*) * 220 FROM expenses) +
+             (SELECT COUNT(*) * 240 FROM vehicles) +
+             (SELECT COUNT(*) * 200 FROM reminders) AS approx_bytes`
+        )
+        .first<{ approx_bytes: number }>(),
+      getRetentionPolicy(db),
+    ]);
+
+  const vehMap = new Map((vehAggRes.results ?? []).map((r) => [r.user_id, r.cnt]));
+  const fuelMap = new Map((fuelAggRes.results ?? []).map((r) => [r.user_id, r.cnt]));
+  const expMap = new Map((expAggRes.results ?? []).map((r) => [r.user_id, r.cnt]));
+  const tripMap = new Map((tripAggRes.results ?? []).map((r) => [r.user_id, r]));
+
+  const users: AdminUserSummary[] = (usersRes.results ?? []).map((u) => {
+    const t = tripMap.get(u.id);
+    return {
+      id: u.id,
+      username: u.username,
+      displayName: u.display_name,
+      role: u.role,
+      isActive: u.is_active === 1,
+      lastSeenAt: u.last_seen_at,
+      createdAt: u.created_at,
+      vehicleCount: vehMap.get(u.id) ?? 0,
+      fuelLogCount: fuelMap.get(u.id) ?? 0,
+      expenseCount: expMap.get(u.id) ?? 0,
+      tripCount: t?.cnt ?? 0,
+      totalTripKm: Number((t?.km ?? 0).toFixed(1)),
+    };
+  });
+
+  const totals = {
+    totalUsers: users.length,
+    activeUsers: users.filter((u) => u.isActive).length,
+    totalVehicles: users.reduce((s, u) => s + u.vehicleCount, 0),
+    totalFuelLogs: users.reduce((s, u) => s + u.fuelLogCount, 0),
+    totalExpenses: users.reduce((s, u) => s + u.expenseCount, 0),
+    totalTrips: users.reduce((s, u) => s + u.tripCount, 0),
+    totalTripKm: Number(users.reduce((s, u) => s + u.totalTripKm, 0).toFixed(1)),
+    approxDbBytes: sizeRes?.approx_bytes ?? 0,
+    freeDbLimitBytes: 500 * 1024 * 1024,
+  };
+
+  return { users, totals, retentionPolicy: policy };
+}
+
+export async function createUserInD1(
+  db: D1Database,
+  input: { username: string; displayName: string; password: string }
+): Promise<AdminUserSummary> {
+  const username = normalizeUsername(input.username);
+  if (username.length < 3) {
+    throw new Error('Username minimal 3 karakter (huruf, angka, titik, atau underscore).');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('Password awal minimal 6 karakter.');
+  }
+  const existing = await db
+    .prepare('SELECT id FROM users WHERE username = ?')
+    .bind(username)
+    .first<{ id: string }>();
+  if (existing) {
+    throw new Error(`Username "${username}" sudah digunakan.`);
+  }
+
+  const now = new Date().toISOString();
+  const id = `usr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const displayName = input.displayName.trim() || username;
+  const { hash, salt } = await hashPassword(input.password);
+
+  await db
+    .prepare(
+      `INSERT INTO users (id, username, display_name, role, password_hash, password_salt, is_active, token_version, last_seen_at, created_at, updated_at)
+       VALUES (?, ?, ?, 'user', ?, ?, 1, 1, NULL, ?, ?)`
+    )
+    .bind(id, username, displayName, hash, salt, now, now)
+    .run();
+
+  return {
+    id,
+    username,
+    displayName,
+    role: 'user',
+    isActive: true,
+    lastSeenAt: null,
+    createdAt: now,
+    vehicleCount: 0,
+    fuelLogCount: 0,
+    expenseCount: 0,
+    tripCount: 0,
+    totalTripKm: 0,
+  };
+}
+
+export async function updateUserInD1(
+  db: D1Database,
+  targetId: string,
+  patch: {
+    displayName?: string;
+    isActive?: boolean;
+    password?: string;
+    revokeSessions?: boolean;
+  }
+): Promise<void> {
+  const now = new Date().toISOString();
+  const current = await db
+    .prepare('SELECT id, role, display_name, is_active, token_version FROM users WHERE id = ?')
+    .bind(targetId)
+    .first<{
+      id: string;
+      role: UserRole;
+      display_name: string;
+      is_active: number;
+      token_version: number;
+    }>();
+
+  if (!current) {
+    throw new Error('User tidak ditemukan.');
+  }
+
+  if (current.id === ADMIN_OWNER_ID && patch.isActive === false) {
+    throw new Error('Akun Admin utama tidak boleh dinonaktifkan.');
+  }
+
+  let nextTokenVer = current.token_version;
+  if (patch.revokeSessions || patch.password || patch.isActive === false) {
+    nextTokenVer += 1;
+  }
+
+  if (patch.password) {
+    if (patch.password.length < 6) {
+      throw new Error('Password baru minimal 6 karakter.');
+    }
+    const { hash, salt } = await hashPassword(patch.password);
+    await db
+      .prepare(
+        'UPDATE users SET display_name = ?, is_active = ?, password_hash = ?, password_salt = ?, token_version = ?, updated_at = ? WHERE id = ?'
+      )
+      .bind(
+        patch.displayName?.trim() || current.display_name,
+        typeof patch.isActive === 'boolean' ? (patch.isActive ? 1 : 0) : current.is_active,
+        hash,
+        salt,
+        nextTokenVer,
+        now,
+        targetId
+      )
+      .run();
+    return;
+  }
+
+  await db
+    .prepare(
+      'UPDATE users SET display_name = ?, is_active = ?, token_version = ?, updated_at = ? WHERE id = ?'
+    )
+    .bind(
+      patch.displayName?.trim() || current.display_name,
+      typeof patch.isActive === 'boolean' ? (patch.isActive ? 1 : 0) : current.is_active,
+      nextTokenVer,
+      now,
+      targetId
+    )
+    .run();
+}
+
+export async function deleteUserInD1(db: D1Database, targetId: string): Promise<void> {
+  if (targetId === ADMIN_OWNER_ID) {
+    throw new Error('Akun Admin utama tidak dapat dihapus.');
+  }
+  await db.batch([
+    db.prepare('DELETE FROM reminders WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM trips WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM expenses WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM fuel_logs WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM vehicles WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM user_meta WHERE user_id = ?').bind(targetId),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(targetId),
   ]);
 }

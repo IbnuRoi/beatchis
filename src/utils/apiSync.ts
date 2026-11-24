@@ -2,12 +2,17 @@ import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import type {
   ActiveTripState,
+  AdminOverviewData,
+  AdminUserSummary,
   AppSettings,
   ExpenseLog,
   FuelLog,
   Reminder,
+  RetentionCleanupResult,
+  RetentionPolicy,
   SyncMutation,
   TripRecord,
+  UserRole,
   Vehicle,
 } from '../types/models';
 
@@ -44,6 +49,10 @@ async function setStoredBearerToken(token: string | null): Promise<void> {
 export interface AuthMeResponse {
   authenticated: boolean;
   method?: 'session' | 'bearer' | 'cf-access';
+  userId?: string;
+  username?: string;
+  displayName?: string;
+  role?: UserRole;
   subject?: string;
   configured: boolean;
 }
@@ -98,19 +107,30 @@ export function fetchAuthMe(): Promise<AuthMeResponse> {
   return apiFetch<AuthMeResponse>('/api/auth/me', { method: 'GET' });
 }
 
-export async function loginWithPassword(password: string): Promise<{
+export async function loginWithPassword(
+  username: string,
+  password: string
+): Promise<{
   authenticated: boolean;
   method: 'session' | 'bearer';
+  userId: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
   subject: string;
 }> {
   const res = await apiFetch<{
     authenticated: boolean;
     method: 'session';
+    userId: string;
+    username: string;
+    displayName: string;
+    role: UserRole;
     subject: string;
     token?: string;
   }>('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify({ username, password }),
   });
 
   if (res.token) {
@@ -120,6 +140,10 @@ export async function loginWithPassword(password: string): Promise<{
   return {
     authenticated: res.authenticated,
     method: Capacitor.isNativePlatform() ? 'bearer' : res.method,
+    userId: res.userId,
+    username: res.username,
+    displayName: res.displayName,
+    role: res.role,
     subject: res.subject,
   };
 }
@@ -165,6 +189,63 @@ export function replaceAllCloudData(data: {
   });
 }
 
+export function clearLogsCloudData(): Promise<{ ok: boolean; serverTime: string }> {
+  return apiFetch('/api/clear-logs', { method: 'DELETE' });
+}
+
 export function clearAllCloudData(): Promise<{ ok: boolean; serverTime: string }> {
   return apiFetch('/api/clear-all', { method: 'DELETE' });
+}
+
+// ---------- Admin Endpoints ----------
+
+export function fetchAdminOverview(): Promise<AdminOverviewData> {
+  return apiFetch<AdminOverviewData>('/api/admin/overview', { method: 'GET' });
+}
+
+export function createAdminUser(input: {
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<{ user: AdminUserSummary }> {
+  return apiFetch<{ user: AdminUserSummary }>('/api/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminUser(
+  userId: string,
+  patch: {
+    displayName?: string;
+    isActive?: boolean;
+    password?: string;
+    revokeSessions?: boolean;
+  }
+): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAdminUser(userId: string): Promise<{ ok: boolean }> {
+  return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function updateAdminRetentionPolicy(
+  policy: Partial<RetentionPolicy>
+): Promise<{ policy: RetentionPolicy }> {
+  return apiFetch<{ policy: RetentionPolicy }>('/api/admin/retention', {
+    method: 'PUT',
+    body: JSON.stringify(policy),
+  });
+}
+
+export function runAdminRetentionCleanupNow(): Promise<RetentionCleanupResult> {
+  return apiFetch<RetentionCleanupResult>('/api/admin/retention/run', {
+    method: 'POST',
+  });
 }

@@ -114,6 +114,10 @@ export function App() {
             reminders={store.vehicleReminders}
             recentExpenses={store.vehicleExpenses}
             onSelectVehicle={(id) => void store.selectVehicle(id)}
+            onAddVehicle={() => {
+              setEditingVehicle(null);
+              setVehicleSheetOpen(true);
+            }}
             onAddFuel={() => {
               setEditingFuel(null);
               setFuelSheetOpen(true);
@@ -242,6 +246,7 @@ export function App() {
             onLogout={store.logout}
             onImportJson={store.importSnapshot}
             onLoadSampleData={store.loadSampleData}
+            onWipeLogsOnly={store.wipeLogsOnly}
             onWipeAllData={store.wipeAllData}
           />
         )}
