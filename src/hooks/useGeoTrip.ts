@@ -19,6 +19,12 @@ import {
   type WatchHandle,
 } from '../utils/locationProvider';
 import { resolveRoadRouteAndDistance, routeRoadSegment } from '../utils/roadRouting';
+import {
+  clearTripNotification,
+  ensureTripNotificationPermission,
+  subscribeTripNotificationActions,
+  syncTripNotification,
+} from '../utils/tripNotification';
 
 export type TripScreenMode = 'allow-off' | 'oled-pocket' | 'keep-awake';
 
@@ -29,6 +35,8 @@ interface UseGeoTripOptions {
   initialActiveTrip: ActiveTripState | null;
   onPersistActiveTrip: (trip: ActiveTripState | null) => Promise<void>;
   onCompleteTrip: (trip: TripRecord) => Promise<void>;
+  onNotificationFinish?: () => void;
+  onNotificationOpenTrip?: () => void;
 }
 
 export function useGeoTrip({
@@ -38,6 +46,8 @@ export function useGeoTrip({
   initialActiveTrip,
   onPersistActiveTrip,
   onCompleteTrip,
+  onNotificationFinish,
+  onNotificationOpenTrip,
 }: UseGeoTripOptions) {
   const [activeTrip, setActiveTrip] = useState<ActiveTripState | null>(
     initialActiveTrip
@@ -54,8 +64,40 @@ export function useGeoTrip({
   const lastPersistMsRef = useRef<number>(0);
   const velocityAnchorRef = useRef<{ lat: number; lng: number; timestamp: number } | null>(null);
   const lastMovedAtRef = useRef<number>(0);
+  const lastNotifiedAtRef = useRef<number>(0);
+  const lastNotifiedStatusRef = useRef<string | null>(null);
+  const avgKmPerLiterRef = useRef(avgKmPerLiter);
+  avgKmPerLiterRef.current = avgKmPerLiter;
+  const lastPricePerLiterRef = useRef(lastPricePerLiter);
+  lastPricePerLiterRef.current = lastPricePerLiter;
   const activeTripRef = useRef<ActiveTripState | null>(activeTrip);
   activeTripRef.current = activeTrip;
+
+  const pushTripNotification = useCallback((trip: ActiveTripState, silentUpdate: boolean) => {
+    const now =
+      trip.status === 'paused' && trip.lastPauseStartedAt ? trip.lastPauseStartedAt : Date.now();
+    const currentElapsed = Math.floor(
+      Math.max(0, now - trip.startedAt - trip.pausedAccumulatedMs) / 1000
+    );
+    const eff =
+      avgKmPerLiterRef.current && avgKmPerLiterRef.current > 0 ? avgKmPerLiterRef.current : 12;
+    const price =
+      lastPricePerLiterRef.current && lastPricePerLiterRef.current > 0
+        ? lastPricePerLiterRef.current
+        : 12950;
+    const liters = trip.distanceKm / eff;
+
+    lastNotifiedAtRef.current = Date.now();
+    lastNotifiedStatusRef.current = trip.status;
+
+    void syncTripNotification({
+      trip,
+      elapsedSec: currentElapsed,
+      estFuelLiters: liters,
+      estCost: liters * price,
+      silentUpdate,
+    });
+  }, []);
 
   // Sync external initial/remote activeTrip if changed
   useEffect(() => {
@@ -472,6 +514,14 @@ export function useGeoTrip({
       }
       await onPersistActiveTrip(newTrip);
 
+      // Request notification permission & show initial Lock Screen trip card on native iOS
+      void ensureTripNotificationPermission().then((granted) => {
+        if (!granted) return;
+        const latest = activeTripRef.current;
+        if (!latest || latest.id !== newTrip.id) return;
+        pushTripNotification(latest, false);
+      });
+
       if (initialPosition) {
         if (!initialPosition.address) {
           void reverseGeocodeStreet(initialPosition.lat, initialPosition.lng).then((addr) => {
@@ -519,24 +569,26 @@ export function useGeoTrip({
         });
       });
     },
-    [activeVehicleId, screenMode, acquireWakeLock, releaseWakeLock, onPersistActiveTrip]
+    [activeVehicleId, screenMode, acquireWakeLock, releaseWakeLock, onPersistActiveTrip, pushTripNotification]
   );
 
   const pauseTrip = useCallback(async () => {
     await releaseWakeLock();
     setActiveTrip((prev) => {
       if (!prev || prev.status !== 'recording') return prev;
+      const now = Date.now();
       const updated: ActiveTripState = {
         ...prev,
         status: 'paused',
-        lastPauseStartedAt: Date.now(),
+        lastPauseStartedAt: now,
         currentSpeedKmh: 0,
-        updatedAt: Date.now(),
+        updatedAt: now,
       };
       void onPersistActiveTrip(updated);
+      pushTripNotification(updated, false);
       return updated;
     });
-  }, [releaseWakeLock, onPersistActiveTrip]);
+  }, [releaseWakeLock, onPersistActiveTrip, pushTripNotification]);
 
   const resumeTrip = useCallback(async () => {
     if (screenMode !== 'allow-off') {
@@ -556,9 +608,10 @@ export function useGeoTrip({
         updatedAt: now,
       };
       void onPersistActiveTrip(updated);
+      pushTripNotification(updated, false);
       return updated;
     });
-  }, [screenMode, acquireWakeLock, onPersistActiveTrip]);
+  }, [screenMode, acquireWakeLock, onPersistActiveTrip, pushTripNotification]);
 
   const previewRoadRoute = useCallback(async () => {
     const current = activeTripRef.current;
@@ -661,6 +714,8 @@ export function useGeoTrip({
       };
 
       setActiveTrip(null);
+      lastNotifiedStatusRef.current = null;
+      void clearTripNotification();
       await onPersistActiveTrip(null);
       await onCompleteTrip(record);
       return record;
@@ -678,6 +733,8 @@ export function useGeoTrip({
   const discardTrip = useCallback(async () => {
     await releaseWakeLock();
     setActiveTrip(null);
+    lastNotifiedStatusRef.current = null;
+    void clearTripNotification();
     await onPersistActiveTrip(null);
   }, [releaseWakeLock, onPersistActiveTrip]);
 
@@ -729,6 +786,70 @@ export function useGeoTrip({
     : 0;
   const estCost =
     estFuelLiters * (lastPricePerLiter && lastPricePerLiter > 0 ? lastPricePerLiter : 12950);
+
+  const pauseTripRef = useRef(pauseTrip);
+  pauseTripRef.current = pauseTrip;
+  const resumeTripRef = useRef(resumeTrip);
+  resumeTripRef.current = resumeTrip;
+  const onNotificationFinishRef = useRef(onNotificationFinish);
+  onNotificationFinishRef.current = onNotificationFinish;
+  const onNotificationOpenTripRef = useRef(onNotificationOpenTrip);
+  onNotificationOpenTripRef.current = onNotificationOpenTrip;
+
+  // Listen for iOS Lock Screen / Notification Center interactive buttons (Jeda / Lanjutkan / Selesai)
+  useEffect(() => {
+    let cleanup = () => {};
+    let disposed = false;
+
+    void subscribeTripNotificationActions({
+      onPause: () => void pauseTripRef.current(),
+      onResume: () => void resumeTripRef.current(),
+      onFinish: () => onNotificationFinishRef.current?.(),
+      onTap: () => onNotificationOpenTripRef.current?.(),
+    }).then((unsub) => {
+      if (disposed) {
+        unsub();
+      } else {
+        cleanup = unsub;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      cleanup();
+    };
+  }, []);
+
+  // Keep native Lock Screen / Notification Center trip card updated with distance, duration, speed & controls
+  useEffect(() => {
+    if (!activeTrip) {
+      if (lastNotifiedStatusRef.current !== null) {
+        lastNotifiedStatusRef.current = null;
+        void clearTripNotification();
+      }
+      return;
+    }
+
+    const now = Date.now();
+    const statusChanged = lastNotifiedStatusRef.current !== activeTrip.status;
+    const staleThrottle = now - lastNotifiedAtRef.current >= 12000;
+
+    if (!statusChanged && !staleThrottle) return;
+    // Let startTrip's initial permission prompt fire first before posting on fresh trip launch
+    if (lastNotifiedStatusRef.current === null && now - activeTrip.startedAt < 2500) {
+      return;
+    }
+
+    pushTripNotification(activeTrip, !statusChanged);
+  }, [
+    activeTrip,
+    activeTrip?.id,
+    activeTrip?.status,
+    activeTrip?.distanceKm,
+    activeTrip?.updatedAt,
+    elapsedSec,
+    pushTripNotification,
+  ]);
 
   return {
     activeTrip,

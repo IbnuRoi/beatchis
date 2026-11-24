@@ -26,6 +26,7 @@ import { TripTrackerView } from './views/TripTrackerView';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const [finishTripRequestSeq, setFinishTripRequestSeq] = useState(0);
   const store = useFuelioStore();
   const theme = useTheme();
 
@@ -41,6 +42,13 @@ export function App() {
     initialActiveTrip: store.initialActiveTrip,
     onPersistActiveTrip: store.persistActiveTrip,
     onCompleteTrip: store.upsertTrip,
+    onNotificationFinish: () => {
+      setActiveTab('trips');
+      setFinishTripRequestSeq((n) => n + 1);
+    },
+    onNotificationOpenTrip: () => {
+      setActiveTab('trips');
+    },
   });
 
   // Modal Sheets state
@@ -175,6 +183,7 @@ export function App() {
             onUpdateTrip={store.upsertTrip}
             onDeleteTrip={store.removeTrip}
             onOpenStats={() => setActiveTab('stats')}
+            finishRequestSeq={finishTripRequestSeq}
           />
         )}
 

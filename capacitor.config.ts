@@ -10,6 +10,11 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
   },
+  plugins: {
+    LocalNotifications: {
+      presentationOptions: ['list'],
+    },
+  },
 };
 
 export default config;

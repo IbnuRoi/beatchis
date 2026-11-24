@@ -80,6 +80,7 @@ interface TripTrackerViewProps {
   onUpdateTrip: (trip: TripRecord) => Promise<void>;
   onDeleteTrip: (id: string) => Promise<void>;
   onOpenStats: () => void;
+  finishRequestSeq?: number;
 }
 
 const CATEGORIES: TripCategory[] = ['Pribadi', 'Kerja', 'Touring', 'Keluarga'];
@@ -93,7 +94,7 @@ const SCREEN_MODES: {
   {
     id: 'allow-off',
     label: 'Layar Boleh Mati',
-    desc: 'Paling dingin di kantong. Matikan layar HP dengan tombol power; durasi tetap akurat & jarak dihitung saat layar dibuka lagi.',
+    desc: 'Hemat baterai maksimal. Di aplikasi iOS, GPS latar belakang & kontrol notifikasi Lock Screen tetap berjalan saat layar dimatikan.',
     icon: Moon,
   },
   {
@@ -134,6 +135,7 @@ export function TripTrackerView({
   onUpdateTrip,
   onDeleteTrip,
   onOpenStats,
+  finishRequestSeq,
 }: TripTrackerViewProps) {
   const startFormId = useId();
   const saveFormId = useId();
@@ -327,6 +329,16 @@ export function TripTrackerView({
         .finally(() => setSnappingRoad(false));
     }
   };
+
+  const handledFinishSeqRef = useRef(0);
+  useEffect(() => {
+    if (finishRequestSeq && finishRequestSeq !== handledFinishSeqRef.current && activeTrip) {
+      handledFinishSeqRef.current = finishRequestSeq;
+      setDetailTripId(null);
+      setPocketShieldOpen(false);
+      openSaveDialog();
+    }
+  }, [finishRequestSeq, activeTrip]);
 
   const handleConfirmSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
