@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { AddExpenseSheet } from './components/AddExpenseSheet';
 import { AddFuelSheet } from './components/AddFuelSheet';
 import { AuthGate } from './components/AuthGate';
@@ -10,6 +12,7 @@ import { VehicleSheet } from './components/VehicleSheet';
 import { useFuelioStore } from './hooks/useFuelioStore';
 import { useGeoTrip } from './hooks/useGeoTrip';
 import { useTheme } from './hooks/useTheme';
+import { getActiveEdgeBackHandler } from './utils/edgeSwipeBack';
 import { getFuelPrice } from './utils/fuelPrices';
 import type {
   AppTab,
@@ -24,11 +27,254 @@ import { MoreAndSettingsView } from './views/MoreAndSettingsView';
 import { StatsView } from './views/StatsView';
 import { TripTrackerView } from './views/TripTrackerView';
 
+const TAB_ORDER: AppTab[] = ['dashboard', 'fuel', 'trips', 'stats', 'more'];
+
+const TAB_LABELS: Record<AppTab, string> = {
+  dashboard: 'Ringkasan',
+  fuel: 'Log BBM',
+  trips: 'Trip GPS',
+  stats: 'Statistik',
+  more: 'Lainnya',
+};
+
+type ViewTransitionDocument = Document & {
+  startViewTransition?: (
+    arg: (() => void) | { update: () => void; types?: string[] }
+  ) => { finished: Promise<void> };
+};
+
+function supportsTypedViewTransitions(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const doc = document as ViewTransitionDocument;
+  if (typeof doc.startViewTransition !== 'function') return false;
+  try {
+    return window.CSS?.supports?.('selector(:active-view-transition-type(forward))') ?? false;
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
+  const [navDir, setNavDir] = useState<'forward' | 'backward' | null>(null);
   const [finishTripRequestSeq, setFinishTripRequestSeq] = useState(0);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [edgeSwipePreview, setEdgeSwipePreview] = useState<{
+    side: 'left' | 'right';
+    label: string;
+    progress: number;
+    ready: boolean;
+  } | null>(null);
   const store = useFuelioStore();
   const theme = useTheme();
+
+  const runDirectionalDomUpdate = useCallback(
+    (updateFn: () => void, direction: 'forward' | 'backward') => {
+      const reduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const doc = document as ViewTransitionDocument;
+      if (!reduced && supportsTypedViewTransitions() && doc.startViewTransition) {
+        try {
+          doc.startViewTransition({
+            update: () => {
+              flushSync(() => {
+                setNavDir(null);
+                updateFn();
+              });
+            },
+            types: [direction],
+          });
+          return;
+        } catch {
+          // Fall back to CSS keyframe transition below
+        }
+      }
+      setNavDir(direction);
+      updateFn();
+    },
+    []
+  );
+
+  const navigateTab = useCallback(
+    (nextTab: AppTab) => {
+      if (nextTab === activeTab) return;
+      const prevIdx = TAB_ORDER.indexOf(activeTab);
+      const nextIdx = TAB_ORDER.indexOf(nextTab);
+      const dir: 'forward' | 'backward' = nextIdx >= prevIdx ? 'forward' : 'backward';
+      runDirectionalDomUpdate(() => setActiveTab(nextTab), dir);
+    },
+    [activeTab, runDirectionalDomUpdate]
+  );
+
+  // iOS screen-edge swipe gesture for moving between menu tabs or returning from detail view
+  useEffect(() => {
+    if (!store.auth.authenticated || store.loading) return;
+
+    const EDGE_WIDTH_PX = 36;
+    const COMMIT_DX = 56;
+    const COMMIT_VELOCITY = 0.45;
+
+    const state = {
+      active: false,
+      locked: false,
+      side: 'left' as 'left' | 'right',
+      targetTab: null as AppTab | null,
+      isBackAction: false,
+      label: '',
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastTime: 0,
+      velocityX: 0,
+      dx: 0,
+    };
+
+    const resetStageTransform = (animate: boolean) => {
+      const el = stageRef.current;
+      if (!el) return;
+      if (animate) {
+        el.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+        el.style.transform = 'translate3d(0, 0, 0)';
+        window.setTimeout(() => {
+          if (!state.locked && stageRef.current) {
+            stageRef.current.style.transition = '';
+            stageRef.current.style.transform = '';
+          }
+        }, 260);
+      } else {
+        el.style.transition = '';
+        el.style.transform = '';
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+
+      const t = e.touches[0];
+      const vw = window.innerWidth;
+      const isLeftEdge = t.clientX <= EDGE_WIDTH_PX;
+      const isRightEdge = t.clientX >= vw - EDGE_WIDTH_PX;
+      if (!isLeftEdge && !isRightEdge) return;
+
+      const backHandler = getActiveEdgeBackHandler();
+      if (backHandler) {
+        if (!isLeftEdge) return;
+        state.isBackAction = true;
+        state.targetTab = null;
+        state.label = 'Kembali';
+      } else {
+        const idx = TAB_ORDER.indexOf(activeTab);
+        const target = isLeftEdge ? TAB_ORDER[idx - 1] ?? null : TAB_ORDER[idx + 1] ?? null;
+        if (!target) return;
+        state.isBackAction = false;
+        state.targetTab = target;
+        state.label = TAB_LABELS[target];
+      }
+
+      state.active = true;
+      state.locked = false;
+      state.side = isLeftEdge ? 'left' : 'right';
+      state.startX = t.clientX;
+      state.startY = t.clientY;
+      state.lastX = t.clientX;
+      state.lastTime = performance.now();
+      state.velocityX = 0;
+      state.dx = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!state.active || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - state.startX;
+      const dy = t.clientY - state.startY;
+      const expectedSign = state.side === 'left' ? 1 : -1;
+
+      if (!state.locked) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (dx * expectedSign <= 0 || Math.abs(dy) > Math.abs(dx) * 0.85) {
+          state.active = false;
+          return;
+        }
+        state.locked = true;
+        if (stageRef.current) {
+          stageRef.current.style.transition = 'none';
+        }
+      }
+
+      if (e.cancelable) e.preventDefault();
+
+      const now = performance.now();
+      const dt = Math.max(1, now - state.lastTime);
+      state.velocityX = (t.clientX - state.lastX) / dt;
+      state.lastX = t.clientX;
+      state.lastTime = now;
+      state.dx = Math.max(0, dx * expectedSign);
+
+      const progress = Math.min(1, state.dx / COMMIT_DX);
+      const shift = expectedSign * Math.min(44, state.dx * 0.28);
+      if (stageRef.current) {
+        stageRef.current.style.transform = `translate3d(${shift.toFixed(1)}px, 0, 0)`;
+      }
+
+      setEdgeSwipePreview({
+        side: state.side,
+        label: state.label,
+        progress,
+        ready: state.dx >= COMMIT_DX || state.velocityX * expectedSign >= COMMIT_VELOCITY,
+      });
+    };
+
+    const finish = (cancelled: boolean) => {
+      if (!state.active) return;
+      const wasLocked = state.locked;
+      const expectedSign = state.side === 'left' ? 1 : -1;
+      const shouldCommit =
+        !cancelled &&
+        wasLocked &&
+        (state.dx >= COMMIT_DX || (state.dx > 22 && state.velocityX * expectedSign >= COMMIT_VELOCITY));
+      const targetTab = state.targetTab;
+      const isBack = state.isBackAction;
+
+      state.active = false;
+      state.locked = false;
+      setEdgeSwipePreview(null);
+
+      if (!wasLocked) return;
+
+      if (shouldCommit) {
+        resetStageTransform(false);
+        if (isBack) {
+          const backFn = getActiveEdgeBackHandler();
+          if (backFn) {
+            runDirectionalDomUpdate(backFn, 'backward');
+          }
+        } else if (targetTab) {
+          navigateTab(targetTab);
+        }
+      } else {
+        resetStageTransform(true);
+      }
+    };
+
+    const onTouchEnd = () => finish(false);
+    const onTouchCancel = () => finish(true);
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+      resetStageTransform(false);
+      setEdgeSwipePreview(null);
+    };
+  }, [activeTab, store.auth.authenticated, store.loading, navigateTab, runDirectionalDomUpdate]);
 
   const fallbackFuelPrice = store.activeVehicle
     ? getFuelPrice(store.activeVehicle.fuelType, store.settings.fuelPrices)
@@ -43,11 +289,11 @@ export function App() {
     onPersistActiveTrip: store.persistActiveTrip,
     onCompleteTrip: store.upsertTrip,
     onNotificationFinish: () => {
-      setActiveTab('trips');
+      navigateTab('trips');
       setFinishTripRequestSeq((n) => n + 1);
     },
     onNotificationOpenTrip: () => {
-      setActiveTab('trips');
+      navigateTab('trips');
     },
   });
 
@@ -98,7 +344,7 @@ export function App() {
           activeTrip={geoTrip.activeTrip}
           elapsedSec={geoTrip.elapsedSec}
           estCost={geoTrip.estCost}
-          onOpenTripTab={() => setActiveTab('trips')}
+          onOpenTripTab={() => navigateTab('trips')}
           onTogglePause={() => {
             if (geoTrip.activeTrip?.status === 'recording') {
               void geoTrip.pauseTrip();
@@ -109,8 +355,26 @@ export function App() {
         />
       )}
 
-      <main className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto px-3.5 sm:px-5 pt-3">
-        <div key={activeTab} className="page-transition">
+      {edgeSwipePreview && (
+        <div
+          aria-hidden="true"
+          className={`fixed top-1/2 -translate-y-1/2 z-40 pointer-events-none ios-floating-nav rounded-full px-3 py-2 flex items-center gap-1.5 text-[13px] font-semibold transition-transform duration-100 ${
+            edgeSwipePreview.side === 'left' ? 'left-2.5' : 'right-2.5'
+          }`}
+          style={{
+            opacity: 0.35 + edgeSwipePreview.progress * 0.65,
+            transform: `scale(${edgeSwipePreview.ready ? 1.04 : 0.94 + edgeSwipePreview.progress * 0.06})`,
+            color: edgeSwipePreview.ready ? 'var(--ios-blue)' : 'var(--ios-label)',
+          }}
+        >
+          {edgeSwipePreview.side === 'left' && <ChevronLeft size={16} strokeWidth={2.5} />}
+          <span>{edgeSwipePreview.label}</span>
+          {edgeSwipePreview.side === 'right' && <ChevronRight size={16} strokeWidth={2.5} />}
+        </div>
+      )}
+
+      <main ref={stageRef} className="page-transition-stage w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto px-3.5 sm:px-5 pt-3">
+        <div key={activeTab} className="page-transition" data-nav-dir={navDir ?? undefined}>
           {activeTab === 'dashboard' && (
           <DashboardView
             userDisplayName={store.auth.displayName || store.auth.username}
@@ -135,8 +399,8 @@ export function App() {
               setEditingExpense(null);
               setExpenseSheetOpen(true);
             }}
-            onOpenTrips={() => setActiveTab('trips')}
-            onNavigateTab={setActiveTab}
+            onOpenTrips={() => navigateTab('trips')}
+            onNavigateTab={navigateTab}
             onEditFuel={(log) => {
               setEditingFuel(log);
               setFuelSheetOpen(true);
@@ -186,7 +450,7 @@ export function App() {
             onSimulateMove={geoTrip.simulateDemoMovement}
             onUpdateTrip={store.upsertTrip}
             onDeleteTrip={store.removeTrip}
-            onOpenStats={() => setActiveTab('stats')}
+            onOpenStats={() => navigateTab('stats')}
             finishRequestSeq={finishTripRequestSeq}
           />
         )}
@@ -268,7 +532,7 @@ export function App() {
 
       <TabBar
         activeTab={activeTab}
-        onSelect={setActiveTab}
+        onSelect={navigateTab}
         hasActiveTrip={Boolean(geoTrip.activeTrip)}
       />
 

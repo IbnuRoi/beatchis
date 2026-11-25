@@ -341,9 +341,98 @@ h3,
   }
 }
 
+@keyframes page-enter-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes page-enter-backward {
+  from {
+    opacity: 0;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vt-slide-to-left {
+  to {
+    opacity: 0;
+    transform: translate3d(-22%, 0, 0);
+  }
+}
+
+@keyframes vt-slide-from-right {
+  from {
+    opacity: 0.35;
+    transform: translate3d(28%, 0, 0);
+  }
+}
+
+@keyframes vt-slide-to-right {
+  to {
+    opacity: 0;
+    transform: translate3d(22%, 0, 0);
+  }
+}
+
+@keyframes vt-slide-from-left {
+  from {
+    opacity: 0.35;
+    transform: translate3d(-28%, 0, 0);
+  }
+}
+
+.page-transition-stage {
+  view-transition-name: page-content;
+}
+
 .page-transition {
   @media (prefers-reduced-motion: no-preference) {
     animation: page-enter 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+
+    &[data-nav-dir="forward"] {
+      animation: page-enter-forward 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    &[data-nav-dir="backward"] {
+      animation: page-enter-backward 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+  }
+}
+
+::view-transition-group(page-content) {
+  animation-duration: 0.26s;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html:active-view-transition-type(forward)::view-transition-old(page-content) {
+  animation-name: vt-slide-to-left;
+}
+
+html:active-view-transition-type(forward)::view-transition-new(page-content) {
+  animation-name: vt-slide-from-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-old(page-content) {
+  animation-name: vt-slide-to-right;
+}
+
+html:active-view-transition-type(backward)::view-transition-new(page-content) {
+  animation-name: vt-slide-from-left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(page-content) {
+    animation: none !important;
   }
 }
 
@@ -419,7 +508,7 @@ h3,
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Native <dialog> iOS Bottom Sheet styling */
+/* Native <dialog> iOS Bottom Sheet styling with smooth top-layer entry, drag & exit */
 dialog.ios-sheet {
   margin: auto 0 0 0;
   padding: 0;
@@ -431,6 +520,20 @@ dialog.ios-sheet {
   background-color: var(--ios-bg);
   color: var(--ios-label);
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.3s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-behavior: allow-discrete;
+  will-change: transform, opacity;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, 100%, 0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 0.1s;
+  }
 }
 
 @media (min-width: 640px) {
@@ -439,12 +542,64 @@ dialog.ios-sheet {
     max-width: 520px;
     max-height: 86dvh;
     border-radius: 20px;
+
+    @media (prefers-reduced-motion: no-preference) {
+      transform: translate3d(0, 32px, 0) scale(0.97);
+    }
   }
 }
 
 dialog.ios-sheet[open] {
   display: flex;
   flex-direction: column;
+}
+
+:is(dialog.ios-sheet[open]):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translate3d(0, 0, 0) scale(1);
+
+    @starting-style {
+      transform: translate3d(0, 100%, 0);
+    }
+  }
+
+  &::backdrop {
+    background-color: rgba(9, 13, 22, calc(0.52 * var(--sheet-backdrop-progress, 1)));
+
+    @starting-style {
+      background-color: rgba(9, 13, 22, 0);
+    }
+  }
+}
+
+@media (min-width: 640px) {
+  :is(dialog.ios-sheet[open]):where(:not([data-closing])) {
+    @media (prefers-reduced-motion: no-preference) {
+      @starting-style {
+        transform: translate3d(0, 32px, 0) scale(0.97);
+      }
+    }
+  }
+}
+
+dialog.ios-sheet[data-dragging="true"] {
+  transition: none !important;
+}
+
+dialog.ios-sheet[data-dragging="true"]::backdrop {
+  transition: none !important;
+}
+
+.ios-sheet-handle {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 dialog:modal {
@@ -454,16 +609,16 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(9, 13, 22, 0.52);
+  background-color: rgba(9, 13, 22, 0);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   transition-property: background-color, display, overlay;
-  transition-duration: 0.25s;
+  transition-duration: 0.26s;
   transition-timing-function: ease-out;
   transition-behavior: allow-discrete;
 }
 
-dialog[open]::backdrop {
+dialog[open]:not(.ios-sheet)::backdrop {
   background-color: rgba(9, 13, 22, 0.52);
 
   @starting-style {

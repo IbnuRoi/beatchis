@@ -26,6 +26,7 @@ import {
   sanitizeDecimalInput,
 } from '../utils/calculations';
 import { formatCoordFallback } from '../utils/geocoding';
+import { useEdgeSwipeBack } from '../utils/edgeSwipeBack';
 import type { TrackLayerMode } from '../utils/roadRouting';
 import { IosSheetDialog } from './IosSheetDialog';
 import { TripDebugSheet } from './TripDebugSheet';
@@ -53,6 +54,7 @@ export function TripDetailView({
   onUpdateTrip,
   onDeleteTrip,
 }: TripDetailViewProps) {
+  useEdgeSwipeBack(onBack);
   const editFormId = useId();
   const [mapExpanded, setMapExpanded] = useState(false);
   const [editOpen, setEditOpen] = useState(false);

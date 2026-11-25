@@ -29,6 +29,7 @@ import {
   updateAdminUser,
 } from '../utils/apiSync';
 import { formatDateShort, formatNumber } from '../utils/calculations';
+import { useEdgeSwipeBack } from '../utils/edgeSwipeBack';
 import { IosSheetDialog } from '../components/IosSheetDialog';
 
 interface AdminUsersViewProps {
@@ -43,6 +44,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
+  useEdgeSwipeBack(onBack);
   const createFormId = useId();
   const resetFormId = useId();
 
