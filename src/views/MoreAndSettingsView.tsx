@@ -159,23 +159,47 @@ export function MoreAndSettingsView({
   const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setStatusMsg('Ukuran file JSON melebihi batas 10 MB.');
+      e.target.value = '';
+      return;
+    }
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (!Array.isArray(parsed.vehicles) || !Array.isArray(parsed.fuelLogs)) {
-        setStatusMsg('Format file JSON tidak valid.');
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      const isPlainObj = (v: unknown): v is Record<string, unknown> =>
+        typeof v === 'object' && v !== null && !Array.isArray(v);
+      const validEntityArr = (arr: unknown, maxLen: number): arr is Record<string, unknown>[] =>
+        Array.isArray(arr) &&
+        arr.length <= maxLen &&
+        arr.every((item) => isPlainObj(item) && typeof item.id === 'string' && item.id.trim().length > 0);
+
+      if (
+        !isPlainObj(parsed) ||
+        !validEntityArr(parsed.vehicles, 200) ||
+        !validEntityArr(parsed.fuelLogs, 5000) ||
+        (parsed.expenses !== undefined && !validEntityArr(parsed.expenses, 5000)) ||
+        (parsed.trips !== undefined && !validEntityArr(parsed.trips, 2500)) ||
+        (parsed.reminders !== undefined && !validEntityArr(parsed.reminders, 1000))
+      ) {
+        setStatusMsg('Format atau isi file JSON tidak valid.');
         return;
       }
-      await onImportJson({
+
+      const safeJsonClone = JSON.parse(JSON.stringify({
         vehicles: parsed.vehicles,
         fuelLogs: parsed.fuelLogs,
         expenses: parsed.expenses ?? [],
         trips: parsed.trips ?? [],
         reminders: parsed.reminders ?? [],
-      });
+      }));
+
+      await onImportJson(safeJsonClone);
       setStatusMsg('Data backup berhasil dipulihkan.');
     } catch {
       setStatusMsg('Gagal membaca file backup JSON.');
+    } finally {
+      e.target.value = '';
     }
   };
 

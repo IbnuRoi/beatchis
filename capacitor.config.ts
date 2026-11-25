@@ -6,9 +6,11 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   ios: {
     contentInset: 'automatic',
+    allowsLinkPreview: false,
   },
   server: {
     androidScheme: 'https',
+    allowNavigation: ['beatchis.beatchis.workers.dev'],
   },
   plugins: {
     LocalNotifications: {

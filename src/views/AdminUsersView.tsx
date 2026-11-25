@@ -742,10 +742,10 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
                 id={`${createFormId}-pass`}
                 type="text"
                 required
-                minLength={6}
+                minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
+                placeholder="Minimal 8 karakter"
                 className="ios-input"
               />
             </div>
@@ -773,13 +773,13 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
         <form id={resetFormId} onSubmit={handleResetPassword} className="space-y-3.5">
           <div className="ios-card p-3.5 space-y-2">
             <label htmlFor={`${resetFormId}-pw`} className="block text-[13px] font-medium" style={{ color: 'var(--ios-secondary)' }}>
-              Password Baru (minimal 6 karakter)
+              Password Baru (minimal 8 karakter)
             </label>
             <input
               id={`${resetFormId}-pw`}
               type="text"
               required
-              minLength={6}
+              minLength={8}
               value={resetPasswordVal}
               onChange={(e) => setResetPasswordVal(e.target.value)}
               placeholder="Masukkan password baru"

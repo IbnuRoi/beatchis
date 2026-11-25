@@ -269,7 +269,7 @@ function buildUpsertVehicleStmt(
     .prepare(
       `INSERT INTO vehicles (id, user_id, name, brand_model, plate_number, type, fuel_type, tank_capacity, initial_odometer, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+       ON CONFLICT(user_id, id) DO UPDATE SET
          name = excluded.name,
          brand_model = excluded.brand_model,
          plate_number = excluded.plate_number,
@@ -278,7 +278,7 @@ function buildUpsertVehicleStmt(
          tank_capacity = excluded.tank_capacity,
          initial_odometer = excluded.initial_odometer,
          updated_at = excluded.updated_at
-       WHERE vehicles.user_id = excluded.user_id AND excluded.updated_at >= vehicles.updated_at`
+       WHERE excluded.updated_at >= vehicles.updated_at`
     )
     .bind(
       v.id,
@@ -304,7 +304,7 @@ function buildUpsertFuelLogStmt(
     .prepare(
       `INSERT INTO fuel_logs (id, user_id, vehicle_id, date, odometer, liters, price_per_liter, total_cost, fuel_type, station_name, is_full_tank, is_missed_previous, lat, lng, notes, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+       ON CONFLICT(user_id, id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          date = excluded.date,
          odometer = excluded.odometer,
@@ -319,7 +319,7 @@ function buildUpsertFuelLogStmt(
          lng = excluded.lng,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE fuel_logs.user_id = excluded.user_id AND excluded.updated_at >= fuel_logs.updated_at`
+       WHERE excluded.updated_at >= fuel_logs.updated_at`
     )
     .bind(
       f.id,
@@ -351,7 +351,7 @@ function buildUpsertExpenseStmt(
     .prepare(
       `INSERT INTO expenses (id, user_id, vehicle_id, date, category, title, amount, odometer, notes, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+       ON CONFLICT(user_id, id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          date = excluded.date,
          category = excluded.category,
@@ -360,7 +360,7 @@ function buildUpsertExpenseStmt(
          odometer = excluded.odometer,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE expenses.user_id = excluded.user_id AND excluded.updated_at >= expenses.updated_at`
+       WHERE excluded.updated_at >= expenses.updated_at`
     )
     .bind(
       e.id,
@@ -386,7 +386,7 @@ function buildUpsertTripStmt(
     .prepare(
       `INSERT INTO trips (id, user_id, vehicle_id, title, category, started_at, ended_at, duration_sec, distance_km, avg_speed_kmh, max_speed_kmh, estimated_fuel_liters, estimated_cost, encoded_polyline, start_lat, start_lng, end_lat, end_lng, start_address, end_address, telemetry_json, notes, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+       ON CONFLICT(user_id, id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          title = excluded.title,
          category = excluded.category,
@@ -408,7 +408,7 @@ function buildUpsertTripStmt(
          telemetry_json = excluded.telemetry_json,
          notes = excluded.notes,
          updated_at = excluded.updated_at
-       WHERE trips.user_id = excluded.user_id AND excluded.updated_at >= trips.updated_at`
+       WHERE excluded.updated_at >= trips.updated_at`
     )
     .bind(
       t.id,
@@ -447,7 +447,7 @@ function buildUpsertReminderStmt(
     .prepare(
       `INSERT INTO reminders (id, user_id, vehicle_id, title, type, due_odometer, interval_km, due_date, interval_days, last_completed_odometer, last_completed_date, is_completed, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
+       ON CONFLICT(user_id, id) DO UPDATE SET
          vehicle_id = excluded.vehicle_id,
          title = excluded.title,
          type = excluded.type,
@@ -459,7 +459,7 @@ function buildUpsertReminderStmt(
          last_completed_date = excluded.last_completed_date,
          is_completed = excluded.is_completed,
          updated_at = excluded.updated_at
-       WHERE reminders.user_id = excluded.user_id AND excluded.updated_at >= reminders.updated_at`
+       WHERE excluded.updated_at >= reminders.updated_at`
     )
     .bind(
       r.id,
@@ -735,7 +735,7 @@ export async function runRetentionCleanup(
 
   const keptFullCountByVehicle = new Map<string, number>();
   const latestAnchorByVehicle = new Map<string, string>();
-  const fuelIdsToDelete: string[] = [];
+  const fuelIdsToDelete: { userId: string; id: string }[] = [];
 
   for (const row of fuelCandidates.results ?? []) {
     const vKey = `${row.user_id}:${row.vehicle_id}`;
@@ -750,7 +750,7 @@ export async function runRetentionCleanup(
       }
     }
     if (row.date < cutoffFuelIso) {
-      fuelIdsToDelete.push(row.id);
+      fuelIdsToDelete.push({ userId: row.user_id, id: row.id });
     }
   }
 
@@ -760,32 +760,36 @@ export async function runRetentionCleanup(
     .bind(cutoffTripsIso)
     .all<{ id: string; user_id: string; vehicle_id: string; ended_at: string }>();
 
-  const tripIdsToDelete: string[] = [];
+  const tripIdsToDelete: { userId: string; id: string }[] = [];
   for (const row of tripCandidates.results ?? []) {
     const vKey = `${row.user_id}:${row.vehicle_id}`;
     const anchorIso = latestAnchorByVehicle.get(vKey);
     if (!anchorIso || row.ended_at <= anchorIso) {
-      tripIdsToDelete.push(row.id);
+      tripIdsToDelete.push({ userId: row.user_id, id: row.id });
     }
   }
 
   const stmts: D1PreparedStatement[] = [];
-  for (const id of tripIdsToDelete) {
-    stmts.push(db.prepare('DELETE FROM trips WHERE id = ?').bind(id));
+  for (const item of tripIdsToDelete) {
+    stmts.push(db.prepare('DELETE FROM trips WHERE user_id = ? AND id = ?').bind(item.userId, item.id));
   }
-  for (const id of fuelIdsToDelete) {
-    stmts.push(db.prepare('DELETE FROM fuel_logs WHERE id = ?').bind(id));
+  for (const item of fuelIdsToDelete) {
+    stmts.push(
+      db.prepare('DELETE FROM fuel_logs WHERE user_id = ? AND id = ?').bind(item.userId, item.id)
+    );
   }
 
   if (stmts.length > 0) {
     await db.batch(stmts);
   }
 
+  const nowEpochSec = Math.floor(nowMs / 1000);
   const [expRes, remRes] = await db.batch([
     db.prepare('DELETE FROM expenses WHERE date < ?').bind(cutoffExpIso),
     db
       .prepare('DELETE FROM reminders WHERE is_completed = 1 AND updated_at < ?')
       .bind(cutoffRemIso),
+    db.prepare('DELETE FROM revoked_tokens WHERE expires_at < ?').bind(nowEpochSec),
   ]);
 
   const summary = {
@@ -897,8 +901,8 @@ export async function createUserInD1(
   if (username.length < 3) {
     throw new Error('Username minimal 3 karakter (huruf, angka, titik, atau underscore).');
   }
-  if (!input.password || input.password.length < 6) {
-    throw new Error('Password awal minimal 6 karakter.');
+  if (!input.password || input.password.length < 8) {
+    throw new Error('Password awal minimal 8 karakter.');
   }
   const existing = await db
     .prepare('SELECT id FROM users WHERE username = ?')
@@ -973,8 +977,8 @@ export async function updateUserInD1(
   }
 
   if (patch.password) {
-    if (patch.password.length < 6) {
-      throw new Error('Password baru minimal 6 karakter.');
+    if (patch.password.length < 8) {
+      throw new Error('Password baru minimal 8 karakter.');
     }
     const { hash, salt } = await hashPassword(patch.password);
     await db

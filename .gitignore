@@ -1,6 +1,9 @@
 node_modules/
 dist/
 .dev.vars
+.env
+.env.local
+.env.*.local
 .wrangler/
 tsconfig.tsbuildinfo
 .DS_Store

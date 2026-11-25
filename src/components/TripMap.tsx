@@ -331,6 +331,13 @@ export function TripMap({
     for (const st of fuelStations) {
       if (typeof st.lat === 'number' && typeof st.lng === 'number') {
         boundsCoords.push([st.lat, st.lng]);
+        const popupNode = document.createElement('div');
+        const stationTitleEl = document.createElement('b');
+        stationTitleEl.textContent = st.stationName || st.fuelType;
+        popupNode.appendChild(stationTitleEl);
+        popupNode.appendChild(document.createElement('br'));
+        popupNode.appendChild(document.createTextNode(`${st.liters.toFixed(1)} L`));
+
         L.circleMarker([st.lat, st.lng], {
           radius: 6,
           fillColor: '#f59e0b',
@@ -338,9 +345,7 @@ export function TripMap({
           weight: 2,
           fillOpacity: 1,
         })
-          .bindPopup(
-            `<b>${st.stationName || st.fuelType}</b><br/>${st.liters.toFixed(1)} L`
-          )
+          .bindPopup(popupNode)
           .addTo(group);
       }
     }
