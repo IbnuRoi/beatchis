@@ -576,15 +576,10 @@ export function TripTrackerView({
             </div>
           </div>
 
-          {activeTrip.status === 'recording' && (
+          {screenMode === 'oled-pocket' && activeTrip.status === 'recording' && (
             <button
               type="button"
-              onClick={() => {
-                if (screenMode !== 'oled-pocket') {
-                  void onChangeScreenMode('oled-pocket');
-                }
-                setPocketShieldOpen(true);
-              }}
+              onClick={() => setPocketShieldOpen(true)}
               className="w-full py-2.5 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-2 active:opacity-80"
               style={{
                 backgroundColor: '#090d16',
@@ -593,9 +588,7 @@ export function TripTrackerView({
               }}
             >
               <Lock size={15} />
-              {screenMode === 'oled-pocket'
-                ? 'Aktifkan Layar Hitam Saku (OLED)'
-                : 'Masuk Mode Layar Hitam Saku (OLED)'}
+              Aktifkan Layar Hitam Saku (OLED)
             </button>
           )}
 
@@ -936,44 +929,6 @@ export function TripTrackerView({
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div>
-              <span className="block text-[13px] font-medium mb-1.5" style={{ color: 'var(--ios-secondary)' }}>
-                Mode Layar Saat Trip
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {SCREEN_MODES.map((m) => {
-                  const Icon = m.icon;
-                  const active = screenMode === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => void onChangeScreenMode(m.id)}
-                      className={`px-2 py-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center gap-1 text-center transition-colors ${
-                        active ? 'btn-primary' : ''
-                      }`}
-                      style={
-                        active
-                          ? undefined
-                          : {
-                              backgroundColor: 'var(--ios-fill)',
-                              color: 'var(--ios-label)',
-                            }
-                      }
-                    >
-                      <Icon size={14} />
-                      <span className="leading-tight">{m.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {!isNativeApp() && screenMode === 'allow-off' && (
-                <p className="text-[11px] mt-1.5 leading-snug" style={{ color: 'var(--ios-orange)' }}>
-                  Di PWA Safari, pilih &ldquo;Layar Hitam OLED&rdquo; agar GPS tidak berhenti saat HP masuk saku.
-                </p>
-              )}
             </div>
           </div>
 
