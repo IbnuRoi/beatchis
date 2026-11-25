@@ -24,8 +24,9 @@ workflows:
       - name: Configure iOS location permissions
         script: |
           PLIST="ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationAlwaysAndWhenInUseUsageDescription 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Beatchis'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Beatchis'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Beatchis membutuhkan akses Lokasi Tepat (Precise) saat aplikasi dibuka untuk merekam rute trip GPS, jarak tempuh, dan lokasi SPBU terdekat.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription 'Beatchis membutuhkan akses Lokasi Tepat (Precise) saat aplikasi dibuka untuk merekam rute trip GPS, jarak tempuh, dan lokasi SPBU terdekat.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Beatchis membutuhkan izin lokasi Selalu (Always) dan Lokasi Tepat agar rute perjalanan GPS tetap terekam akurat saat layar iPhone mati atau aplikasi di latar belakang.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationAlwaysAndWhenInUseUsageDescription 'Beatchis membutuhkan izin lokasi Selalu (Always) dan Lokasi Tepat agar rute perjalanan GPS tetap terekam akurat saat layar iPhone mati atau aplikasi di latar belakang.'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"

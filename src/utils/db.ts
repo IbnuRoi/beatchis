@@ -1,4 +1,9 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  loadNativeActiveTrip,
+  pickNewestRecoverableTrip,
+  saveNativeActiveTrip,
+} from '../tracking/persistence';
 import type {
   ActiveTripState,
   AppSettings,
@@ -110,7 +115,10 @@ export async function loadAllData(): Promise<FullSnapshot> {
     trips,
     reminders,
     activeVehicleId,
-    activeTrip,
+    indexedActiveTrip,
+    nativeActiveTrip,
+    dismissedIds,
+    pendingClear,
     settings,
   ] = await Promise.all([
     db.getAll('vehicles'),
@@ -120,8 +128,18 @@ export async function loadAllData(): Promise<FullSnapshot> {
     db.getAll('reminders'),
     db.get('meta', 'activeVehicleId') as Promise<string | undefined>,
     db.get('meta', 'activeTrip') as Promise<ActiveTripState | undefined>,
+    loadNativeActiveTrip(),
+    getDismissedActiveTripIds(),
+    getPendingClearActiveTrip(),
     db.get('meta', 'settings') as Promise<AppSettings | undefined>,
   ]);
+
+  const recoveredActiveTrip = pickNewestRecoverableTrip(
+    indexedActiveTrip,
+    nativeActiveTrip,
+    dismissedIds,
+    pendingClear
+  );
 
   return {
     vehicles,
@@ -130,7 +148,7 @@ export async function loadAllData(): Promise<FullSnapshot> {
     trips,
     reminders,
     activeVehicleId: activeVehicleId ?? vehicles[0]?.id ?? null,
-    activeTrip: activeTrip ?? null,
+    activeTrip: recoveredActiveTrip,
     settings: { ...DEFAULT_SETTINGS, ...(settings ?? {}) },
   };
 }
@@ -223,11 +241,12 @@ export async function setActiveVehicleId(id: string): Promise<void> {
 
 export async function saveActiveTrip(trip: ActiveTripState | null): Promise<void> {
   const db = await getDB();
-  if (trip === null) {
-    await db.delete('meta', 'activeTrip');
-  } else {
-    await db.put('meta', trip, 'activeTrip');
-  }
+  await Promise.all([
+    trip === null
+      ? db.delete('meta', 'activeTrip')
+      : db.put('meta', trip, 'activeTrip'),
+    saveNativeActiveTrip(trip),
+  ]);
   notifyLocalChange('activeTrip');
 }
 
@@ -292,6 +311,7 @@ export async function clearLogsOnly(): Promise<void> {
     tx.objectStore('meta').delete('activeTrip'),
   ]);
   await tx.done;
+  await saveNativeActiveTrip(null);
   notifyLocalChange('clear-logs');
 }
 
@@ -312,6 +332,7 @@ export async function clearAllData(): Promise<void> {
     tx.objectStore('meta').put(true, 'initialized'),
   ]);
   await tx.done;
+  await saveNativeActiveTrip(null);
   notifyLocalChange('clear-all');
 }
 
@@ -412,4 +433,50 @@ export async function addDismissedActiveTripId(tripId: string): Promise<void> {
   const current = await getDismissedActiveTripIds();
   const next = [tripId, ...current.filter((id) => id !== tripId)].slice(0, 30);
   await db.put('meta', next, 'dismissedActiveTripIds');
+}
+
+export interface MapMatchCacheRecord {
+  key: string;
+  distanceKm: number;
+  encodedPolyline: string;
+  snappedToRoad: boolean;
+  cachedAt: number;
+}
+
+export async function getMapMatchCacheEntry(
+  key: string
+): Promise<MapMatchCacheRecord | null> {
+  try {
+    const db = await getDB();
+    const map = (await db.get('meta', 'mapMatchCache')) as
+      | Record<string, MapMatchCacheRecord>
+      | undefined;
+    return map?.[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setMapMatchCacheEntry(
+  entry: MapMatchCacheRecord,
+  maxEntries = 40
+): Promise<void> {
+  try {
+    const db = await getDB();
+    const existing =
+      ((await db.get('meta', 'mapMatchCache')) as Record<string, MapMatchCacheRecord> | undefined) ??
+      {};
+    const merged: Record<string, MapMatchCacheRecord> = {
+      ...existing,
+      [entry.key]: entry,
+    };
+    const entries = Object.values(merged).sort((a, b) => b.cachedAt - a.cachedAt);
+    const trimmed: Record<string, MapMatchCacheRecord> = {};
+    for (const item of entries.slice(0, maxEntries)) {
+      trimmed[item.key] = item;
+    }
+    await db.put('meta', trimmed, 'mapMatchCache');
+  } catch {
+    // Non-fatal cache write error
+  }
 }

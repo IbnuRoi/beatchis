@@ -9,6 +9,7 @@ import {
   Pencil,
   Route,
   Share2,
+  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -25,7 +26,9 @@ import {
   sanitizeDecimalInput,
 } from '../utils/calculations';
 import { formatCoordFallback } from '../utils/geocoding';
+import type { TrackLayerMode } from '../utils/roadRouting';
 import { IosSheetDialog } from './IosSheetDialog';
+import { TripDebugSheet } from './TripDebugSheet';
 import { TripMap } from './TripMap';
 import { TripTelemetryCharts } from './TripTelemetryCharts';
 
@@ -53,7 +56,11 @@ export function TripDetailView({
   const editFormId = useId();
   const [mapExpanded, setMapExpanded] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [layerMode, setLayerMode] = useState<TrackLayerMode>(() =>
+    trip.snappedToRoad === false && !trip.snappedPolyline ? 'filtered' : 'snapped'
+  );
 
   const [editTitle, setEditTitle] = useState(trip.title);
   const [editCategory, setEditCategory] = useState<TripCategory>(trip.category);
@@ -67,14 +74,36 @@ export function TripDetailView({
   const [editNotes, setEditNotes] = useState(trip.notes ?? '');
   const [saving, setSaving] = useState(false);
 
-  const polylineCoords = useMemo(
-    () => decodePolyline(trip.encodedPolyline),
-    [trip.encodedPolyline]
+  const snappedCoords = useMemo(
+    () => decodePolyline(trip.snappedPolyline ?? trip.encodedPolyline),
+    [trip.snappedPolyline, trip.encodedPolyline]
   );
 
+  const filteredCoords = useMemo(
+    () => decodePolyline(trip.filteredPolyline ?? trip.encodedPolyline),
+    [trip.filteredPolyline, trip.encodedPolyline]
+  );
+
+  const rawCoords = useMemo(
+    () => decodePolyline(trip.rawPolyline ?? trip.filteredPolyline ?? trip.encodedPolyline),
+    [trip.rawPolyline, trip.filteredPolyline, trip.encodedPolyline]
+  );
+
+  const activePolylineCoords = useMemo(() => {
+    if (layerMode === 'raw') return rawCoords;
+    if (layerMode === 'filtered') return filteredCoords;
+    // Snapped utama; jatuh bersih ke filtered jika gagal snap/offroad
+    return trip.snappedToRoad !== false && snappedCoords.length >= 2
+      ? snappedCoords
+      : filteredCoords;
+  }, [layerMode, rawCoords, filteredCoords, snappedCoords, trip.snappedToRoad]);
+
   const coloredSegments = useMemo(
-    () => buildColoredRouteSegments(polylineCoords, trip.telemetry),
-    [polylineCoords, trip.telemetry]
+    () =>
+      layerMode === 'snapped' || layerMode === 'filtered'
+        ? buildColoredRouteSegments(activePolylineCoords, trip.telemetry)
+        : undefined,
+    [layerMode, activePolylineCoords, trip.telemetry]
   );
 
   const openEdit = () => {
@@ -170,6 +199,15 @@ export function TripDetailView({
         <div className="ios-card rounded-full px-1.5 py-1 flex items-center gap-0.5 shrink-0">
           <button
             type="button"
+            onClick={() => setDebugOpen(true)}
+            aria-label="Debug GPS dan ekspor GPX/GeoJSON"
+            className="w-8 h-8 rounded-full flex items-center justify-center active:opacity-70"
+            style={{ color: 'var(--ios-blue)' }}
+          >
+            <SlidersHorizontal size={16} />
+          </button>
+          <button
+            type="button"
             onClick={openEdit}
             aria-label="Edit trip"
             className="w-8 h-8 rounded-full flex items-center justify-center active:opacity-70"
@@ -211,11 +249,70 @@ export function TripDetailView({
         </div>
       )}
 
+      {/* Toggle Layer Raw / Filtered / Snapped */}
+      <div className="flex items-center justify-between gap-2">
+        <div
+          role="group"
+          aria-label="Pilih lapisan jalur peta"
+          className="inline-flex rounded-full p-1 gap-1"
+          style={{ backgroundColor: 'var(--ios-fill)' }}
+        >
+          {(
+            [
+              { id: 'snapped', label: 'Snapped' },
+              { id: 'filtered', label: 'Filtered' },
+              { id: 'raw', label: 'Raw' },
+            ] as const
+          ).map((opt) => {
+            const active = layerMode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setLayerMode(opt.id)}
+                className={`px-3 py-1 rounded-full text-[12px] font-semibold transition-colors ${
+                  active ? 'btn-primary' : ''
+                }`}
+                style={active ? undefined : { color: 'var(--ios-secondary)' }}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <span
+          className="text-[11px] font-medium truncate"
+          style={{
+            color:
+              layerMode === 'snapped' && trip.snappedToRoad === false
+                ? 'var(--ios-orange)'
+                : 'var(--ios-secondary)',
+          }}
+        >
+          {layerMode === 'raw'
+            ? 'Titik mentah GPS'
+            : layerMode === 'filtered'
+            ? 'Terfilter Kalman'
+            : trip.snappedToRoad === false
+            ? 'Fallback Terfilter (Offroad/Offline)'
+            : 'Snap Jalan Raya'}
+        </span>
+      </div>
+
       {/* Map Hero Card */}
       <div className="relative">
         <TripMap
-          polylineCoords={polylineCoords}
+          polylineCoords={activePolylineCoords}
           coloredSegments={coloredSegments}
+          routeColor={
+            layerMode === 'raw'
+              ? '#ef4444'
+              : layerMode === 'filtered'
+              ? '#3b82f6'
+              : undefined
+          }
           fuelStations={fuelStations}
           heightClass={mapExpanded ? 'h-96' : 'h-56'}
         />
@@ -471,6 +568,32 @@ export function TripDetailView({
           </div>
         </form>
       </IosSheetDialog>
+
+      <TripDebugSheet
+        open={debugOpen}
+        onClose={() => setDebugOpen(false)}
+        title={trip.title}
+        startedAtIso={trip.startedAt}
+        distanceKm={trip.distanceKm}
+        rawPoints={
+          trip.rawPoints ??
+          rawCoords.map(([lat, lng], idx) => ({
+            lat,
+            lng,
+            timestamp: new Date(trip.startedAt).getTime() + idx * 2000,
+          }))
+        }
+        filteredPoints={
+          trip.filteredPoints ??
+          filteredCoords.map(([lat, lng], idx) => ({
+            lat,
+            lng,
+            timestamp: new Date(trip.startedAt).getTime() + idx * 2000,
+          }))
+        }
+        snappedCoords={trip.snappedToRoad !== false ? snappedCoords : []}
+        savedFilterStats={trip.filterStats}
+      />
     </div>
   );
 }

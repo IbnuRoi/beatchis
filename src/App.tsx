@@ -165,6 +165,7 @@ export function App() {
             elapsedSec={geoTrip.elapsedSec}
             gpsError={geoTrip.gpsError}
             gpsAccuracy={geoTrip.gpsAccuracy}
+            permissionReport={geoTrip.permissionReport}
             wakeLockActive={geoTrip.wakeLockActive}
             screenMode={geoTrip.screenMode}
             estFuelLiters={geoTrip.estFuelLiters}
@@ -174,6 +175,8 @@ export function App() {
             avgKmPerLiter={store.stats.avgKmPerLiter}
             lastPricePerLiter={effectivePricePerLiter}
             onChangeScreenMode={geoTrip.setScreenMode}
+            onRefreshPermissionStatus={geoTrip.refreshPermissionStatus}
+            onOpenLocationSettings={geoTrip.openAppLocationSettings}
             onStartTrip={geoTrip.startTrip}
             onPauseTrip={geoTrip.pauseTrip}
             onResumeTrip={geoTrip.resumeTrip}

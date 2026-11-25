@@ -16,11 +16,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Run GPS tracking & routing tests
+        run: npm test
 
       - name: Build Vite PWA bundle
         env:
@@ -38,8 +41,9 @@ jobs:
       - name: Configure iOS Background Location Info.plist
         run: |
           PLIST="ios/App/App/Info.plist"
-          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription 'Beatchis membutuhkan akses lokasi untuk merekam rute perjalanan dan SPBU terdekat.'" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationAlwaysAndWhenInUseUsageDescription 'Beatchis membutuhkan lokasi latar belakang agar pelacakan trip GPS tetap akurat saat layar iPhone dimatikan.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Beatchis'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Beatchis'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationWhenInUseUsageDescription string 'Beatchis membutuhkan akses Lokasi Tepat (Precise) saat aplikasi dibuka untuk merekam rute trip GPS, jarak tempuh, dan lokasi SPBU terdekat.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationWhenInUseUsageDescription 'Beatchis membutuhkan akses Lokasi Tepat (Precise) saat aplikasi dibuka untuk merekam rute trip GPS, jarak tempuh, dan lokasi SPBU terdekat.'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :NSLocationAlwaysAndWhenInUseUsageDescription string 'Beatchis membutuhkan izin lokasi Selalu (Always) dan Lokasi Tepat agar rute perjalanan GPS tetap terekam akurat saat layar iPhone mati atau aplikasi di latar belakang.'" "$PLIST" || /usr/libexec/PlistBuddy -c "Set :NSLocationAlwaysAndWhenInUseUsageDescription 'Beatchis membutuhkan izin lokasi Selalu (Always) dan Lokasi Tepat agar rute perjalanan GPS tetap terekam akurat saat layar iPhone mati atau aplikasi di latar belakang.'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Delete :UIBackgroundModes" "$PLIST" || true
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string location" "$PLIST"

@@ -1,8 +1,16 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { BackgroundGeolocationPlugin } from '@capacitor-community/background-geolocation';
+import { TRACKING_CONFIG } from '../tracking/config';
+
+type ExtendedBackgroundGeolocationPlugin = BackgroundGeolocationPlugin & {
+  getPermissionStatus?: () => Promise<{
+    authorization: 'always' | 'whenInUse' | 'denied' | 'restricted' | 'notDetermined';
+    precise: boolean;
+  }>;
+};
 
 const BackgroundGeolocation =
-  registerPlugin<BackgroundGeolocationPlugin>('BackgroundGeolocation');
+  registerPlugin<ExtendedBackgroundGeolocationPlugin>('BackgroundGeolocation');
 
 export interface LocationSample {
   latitude: number;
@@ -17,6 +25,20 @@ export interface WatchHandle {
   stop: () => Promise<void>;
 }
 
+export type LocationAuthStatus =
+  | 'always'
+  | 'whenInUse'
+  | 'denied'
+  | 'restricted'
+  | 'notDetermined'
+  | 'unsupported';
+
+export interface LocationPermissionReport {
+  authorization: LocationAuthStatus;
+  precise: boolean | null;
+  platform: 'native-ios' | 'web';
+}
+
 export function isNativeApp(): boolean {
   return Capacitor.isNativePlatform();
 }
@@ -27,8 +49,80 @@ function sanitizeSpeed(speed: unknown): number | null {
     : null;
 }
 
+export async function checkLocationPermissionStatus(
+  lastAccuracyMeters?: number | null
+): Promise<LocationPermissionReport> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      if (typeof BackgroundGeolocation.getPermissionStatus === 'function') {
+        const res = await BackgroundGeolocation.getPermissionStatus();
+        return {
+          authorization: res.authorization,
+          precise: typeof res.precise === 'boolean' ? res.precise : null,
+          platform: 'native-ios',
+        };
+      }
+    } catch {
+      // Fallback if native helper method is unavailable
+    }
+
+    const inferredPrecise =
+      typeof lastAccuracyMeters === 'number'
+        ? lastAccuracyMeters <= TRACKING_CONFIG.preciseLocationThresholdMeters
+        : null;
+    return {
+      authorization: 'notDetermined',
+      precise: inferredPrecise,
+      platform: 'native-ios',
+    };
+  }
+
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    return {
+      authorization: 'unsupported',
+      precise: null,
+      platform: 'web',
+    };
+  }
+
+  let auth: LocationAuthStatus = 'notDetermined';
+  try {
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      const status = await navigator.permissions.query({
+        name: 'geolocation' as PermissionName,
+      });
+      if (status.state === 'granted') auth = 'whenInUse';
+      else if (status.state === 'denied') auth = 'denied';
+      else auth = 'notDetermined';
+    }
+  } catch {
+    auth = 'notDetermined';
+  }
+
+  const inferredPrecise =
+    typeof lastAccuracyMeters === 'number'
+      ? lastAccuracyMeters <= TRACKING_CONFIG.preciseLocationThresholdMeters
+      : null;
+
+  return {
+    authorization: auth,
+    precise: inferredPrecise,
+    platform: 'web',
+  };
+}
+
+export async function openLocationSettings(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    await BackgroundGeolocation.openSettings();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function getCurrentPositionSample(
-  timeoutMs = 10000
+  timeoutMs = TRACKING_CONFIG.positionTimeoutMs
 ): Promise<LocationSample | null> {
   if (Capacitor.isNativePlatform()) {
     return new Promise((resolve) => {
@@ -47,8 +141,8 @@ export async function getCurrentPositionSample(
 
       void BackgroundGeolocation.addWatcher(
         {
-          requestPermissions: true,
-          stale: true,
+          requestPermissions: TRACKING_CONFIG.requestPermissions,
+          stale: TRACKING_CONFIG.staleSamples,
           distanceFilter: 0,
         },
         (location, error) => {
@@ -60,7 +154,7 @@ export async function getCurrentPositionSample(
           finish({
             latitude: location.latitude,
             longitude: location.longitude,
-            accuracy: location.accuracy ?? 20,
+            accuracy: location.accuracy ?? 25,
             speed: sanitizeSpeed(location.speed),
             altitude:
               typeof location.altitude === 'number' ? location.altitude : null,
@@ -96,15 +190,20 @@ export async function getCurrentPositionSample(
         });
       },
       () => resolve(null),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs }
+      {
+        enableHighAccuracy: TRACKING_CONFIG.enableHighAccuracy,
+        maximumAge: TRACKING_CONFIG.maximumAgeMs,
+        timeout: timeoutMs,
+      }
     );
   });
 }
 
 export async function startLocationWatcher(
   options: {
-    maximumAgeMs: number;
+    maximumAgeMs?: number;
     distanceFilterMeters?: number;
+    timeoutMs?: number;
   },
   onSample: (sample: LocationSample) => void,
   onError: (message: string) => void
@@ -112,19 +211,18 @@ export async function startLocationWatcher(
   if (Capacitor.isNativePlatform()) {
     const watcherId = await BackgroundGeolocation.addWatcher(
       {
-        backgroundTitle: 'Beatchis merekam trip GPS',
-        backgroundMessage:
-          'Pelacakan kecepatan & rute berjalan di latar belakang meski layar mati.',
-        requestPermissions: true,
-        stale: false,
-        // Use 0 (kCLDistanceFilterNone on iOS) so CLLocation.speed streams in real time
-        distanceFilter: options.distanceFilterMeters ?? 0,
+        backgroundTitle: TRACKING_CONFIG.backgroundTitle,
+        backgroundMessage: TRACKING_CONFIG.backgroundMessage,
+        requestPermissions: TRACKING_CONFIG.requestPermissions,
+        stale: TRACKING_CONFIG.staleSamples,
+        distanceFilter:
+          options.distanceFilterMeters ?? TRACKING_CONFIG.distanceFilterMeters,
       },
       (location, error) => {
         if (error) {
           if (error.code === 'NOT_AUTHORIZED') {
             onError(
-              'Izin lokasi latar belakang ditolak. Aktifkan "Selalu" di Pengaturan iOS > Beatchis.'
+              'Izin lokasi ditolak. Buka Pengaturan iOS > Beatchis > Lokasi lalu pilih "Selalu" dan aktifkan "Lokasi Tepat".'
             );
           } else {
             onError(error.message || 'Gangguan pembacaan GPS native.');
@@ -135,7 +233,7 @@ export async function startLocationWatcher(
         onSample({
           latitude: location.latitude,
           longitude: location.longitude,
-          accuracy: location.accuracy ?? 15,
+          accuracy: location.accuracy ?? 20,
           speed: sanitizeSpeed(location.speed),
           altitude:
             typeof location.altitude === 'number' ? location.altitude : null,
@@ -169,7 +267,7 @@ export async function startLocationWatcher(
     },
     (err) => {
       if (err.code === err.PERMISSION_DENIED) {
-        onError('Izin lokasi ditolak. Aktifkan lokasi di pengaturan Safari/Chrome.');
+        onError('Izin lokasi ditolak. Aktifkan lokasi & Lokasi Tepat di pengaturan Safari/Chrome.');
       } else if (err.code === err.POSITION_UNAVAILABLE) {
         onError('Sinyal GPS belum tersedia. Coba bergerak ke area terbuka.');
       } else {
@@ -177,9 +275,9 @@ export async function startLocationWatcher(
       }
     },
     {
-      enableHighAccuracy: true,
-      maximumAge: 0,
-      timeout: 15000,
+      enableHighAccuracy: TRACKING_CONFIG.enableHighAccuracy,
+      maximumAge: options.maximumAgeMs ?? TRACKING_CONFIG.maximumAgeMs,
+      timeout: options.timeoutMs ?? TRACKING_CONFIG.positionTimeoutMs,
     }
   );
 

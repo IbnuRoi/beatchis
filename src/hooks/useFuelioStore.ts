@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TRACKING_CONFIG } from '../tracking/config';
 import type {
   ActiveTripState,
   AppSettings,
@@ -714,10 +715,14 @@ export function useFuelioStore() {
       if (
         auth.authenticated &&
         (typeof navigator === 'undefined' || navigator.onLine) &&
-        now - lastLiveSyncAtRef.current > 5000
+        now - lastLiveSyncAtRef.current > TRACKING_CONFIG.cloudActiveTripSyncIntervalMs
       ) {
         lastLiveSyncAtRef.current = now;
-        const trimmed = { ...trip, points: trip.points.slice(-120) };
+        const trimmed = {
+          ...trip,
+          points: trip.points.slice(-120),
+          rawPoints: trip.rawPoints?.slice(-120),
+        };
         void pushMetaValue('activeTrip', trimmed).catch(() => {});
       }
     },

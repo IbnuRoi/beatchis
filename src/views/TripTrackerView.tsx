@@ -28,6 +28,7 @@ import type {
   TripRecord,
 } from '../types/models';
 import {
+  decodePolyline,
   formatDayHeader,
   formatDuration,
   formatDurationHuman,
@@ -43,9 +44,15 @@ import {
   reverseGeocodeStreet,
   suggestTripTitle,
 } from '../utils/geocoding';
-import { getCurrentPositionSample, isNativeApp } from '../utils/locationProvider';
-import type { RoadRouteResult } from '../utils/roadRouting';
+import {
+  getCurrentPositionSample,
+  isNativeApp,
+  type LocationPermissionReport,
+} from '../utils/locationProvider';
+import { TRACKING_CONFIG } from '../tracking/config';
+import type { RoadRouteResult, TrackLayerMode } from '../utils/roadRouting';
 import { IosSheetDialog } from '../components/IosSheetDialog';
+import { TripDebugSheet } from '../components/TripDebugSheet';
 import { TripDetailView } from '../components/TripDetailView';
 import { TripMap } from '../components/TripMap';
 
@@ -54,6 +61,7 @@ interface TripTrackerViewProps {
   elapsedSec: number;
   gpsError: string | null;
   gpsAccuracy: number | null;
+  permissionReport: LocationPermissionReport | null;
   wakeLockActive: boolean;
   screenMode: TripScreenMode;
   estFuelLiters: number;
@@ -63,6 +71,8 @@ interface TripTrackerViewProps {
   avgKmPerLiter: number | null;
   lastPricePerLiter: number | null;
   onChangeScreenMode: (mode: TripScreenMode) => Promise<void>;
+  onRefreshPermissionStatus: () => Promise<LocationPermissionReport>;
+  onOpenLocationSettings: () => Promise<boolean>;
   onStartTrip: (
     title: string,
     category: TripCategory,
@@ -118,6 +128,7 @@ export function TripTrackerView({
   elapsedSec,
   gpsError,
   gpsAccuracy,
+  permissionReport,
   wakeLockActive,
   screenMode,
   estFuelLiters,
@@ -127,6 +138,8 @@ export function TripTrackerView({
   avgKmPerLiter,
   lastPricePerLiter,
   onChangeScreenMode,
+  onRefreshPermissionStatus,
+  onOpenLocationSettings,
   onStartTrip,
   onPauseTrip,
   onResumeTrip,
@@ -145,6 +158,7 @@ export function TripTrackerView({
   // Detail view vs List view
   const [detailTripId, setDetailTripId] = useState<string | null>(null);
   const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly'>('all');
+  const [liveLayerMode, setLiveLayerMode] = useState<TrackLayerMode>('snapped');
 
   // Start Trip Modal + auto-geocoding current road
   const [startModalOpen, setStartModalOpen] = useState(false);
@@ -159,8 +173,10 @@ export function TripTrackerView({
   const [locHint, setLocHint] = useState<string | null>(null);
   const [startingTrip, setStartingTrip] = useState(false);
 
-  // Screen mode settings sheet
+  // Screen mode & GPS debug sheet state
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [debugSheetOpen, setDebugSheetOpen] = useState(false);
+  const [debugInitialTab, setDebugInitialTab] = useState<'map' | 'checklist'>('map');
 
   // OLED pocket shield state
   const [pocketShieldOpen, setPocketShieldOpen] = useState(false);
@@ -239,15 +255,17 @@ export function TripTrackerView({
   const detectCurrentRoad = () => {
     setDetectingLoc(true);
     setLocHint(null);
-    void getCurrentPositionSample(8000).then(async (sample) => {
+    void getCurrentPositionSample(TRACKING_CONFIG.positionTimeoutMs).then(async (sample) => {
       if (!sample) {
         setDetectingLoc(false);
         setLocHint('GPS belum terkunci. Anda tetap bisa mulai dan GPS akan menyusul.');
+        void onRefreshPermissionStatus();
         return;
       }
       const address = await reverseGeocodeStreet(sample.latitude, sample.longitude);
       setDetectedPos({ lat: sample.latitude, lng: sample.longitude, address });
       setDetectingLoc(false);
+      void onRefreshPermissionStatus();
     });
   };
 
@@ -438,6 +456,40 @@ export function TripTrackerView({
     }
   };
 
+  const permNeedsAttention = Boolean(
+    permissionReport &&
+      (permissionReport.authorization === 'denied' ||
+        permissionReport.authorization === 'restricted' ||
+        (permissionReport.platform === 'native-ios' &&
+          permissionReport.authorization === 'whenInUse') ||
+        permissionReport.precise === false)
+  );
+
+  const permissionSummaryText = (() => {
+    if (!permissionReport) return 'Memeriksa izin GPS...';
+    if (
+      permissionReport.authorization === 'denied' ||
+      permissionReport.authorization === 'restricted'
+    ) {
+      return 'Izin Lokasi Ditolak';
+    }
+    if (permissionReport.precise === false) {
+      return 'Lokasi Tepat (Precise) Nonaktif';
+    }
+    if (permissionReport.platform === 'native-ios') {
+      if (permissionReport.authorization === 'always') {
+        return 'Selalu (Always) • Lokasi Tepat Aktif';
+      }
+      if (permissionReport.authorization === 'whenInUse') {
+        return 'Hanya "Saat Digunakan" (While Using)';
+      }
+      return 'Belum Ditentukan';
+    }
+    return permissionReport.authorization === 'whenInUse'
+      ? 'Izin Lokasi Browser Aktif'
+      : 'Menunggu Izin Lokasi';
+  })();
+
   if (detailTrip) {
     return (
       <TripDetailView
@@ -468,6 +520,18 @@ export function TripTrackerView({
         <div className="ios-card rounded-full px-1.5 py-1 flex items-center gap-0.5 shrink-0">
           <button
             type="button"
+            onClick={() => {
+              setDebugInitialTab(activeTrip ? 'map' : 'checklist');
+              setDebugSheetOpen(true);
+            }}
+            aria-label="Debug GPS dan checklist uji lapangan"
+            className="w-9 h-9 rounded-full flex items-center justify-center active:opacity-70"
+            style={{ color: 'var(--ios-blue)' }}
+          >
+            <Activity size={17} />
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Pengaturan mode layar trip"
             className="w-9 h-9 rounded-full flex items-center justify-center active:opacity-70"
@@ -492,6 +556,67 @@ export function TripTrackerView({
           </button>
         </div>
       </header>
+
+      {permNeedsAttention && (
+        <div
+          role="status"
+          className="ios-card p-3.5 space-y-2.5"
+          style={{
+            borderColor:
+              permissionReport?.authorization === 'denied'
+                ? 'var(--ios-red)'
+                : 'var(--ios-orange)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-0.5">
+              <div
+                className="text-[13px] font-semibold flex items-center gap-1.5"
+                style={{
+                  color:
+                    permissionReport?.authorization === 'denied'
+                      ? 'var(--ios-red)'
+                      : 'var(--ios-orange)',
+                }}
+              >
+                <MapPin size={14} className="shrink-0" />
+                <span>{permissionSummaryText}</span>
+              </div>
+              <p className="text-[12px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+                {permissionReport?.precise === false
+                  ? 'Aktifkan "Lokasi Tepat (Precise Location)" di Pengaturan iOS > Beatchis > Lokasi agar jalur GPS tidak melenceng.'
+                  : permissionReport?.platform === 'native-ios' &&
+                    permissionReport?.authorization === 'whenInUse'
+                  ? 'Izin lokasi masih "Saat Digunakan". Untuk tracking akurat saat layar mati / di background, ubah ke "Selalu" dan pastikan "Lokasi Tepat" aktif.'
+                  : 'Aktifkan izin lokasi & Lokasi Tepat agar perekaman perjalanan GPS dapat berjalan.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {isNativeApp() ? (
+              <button
+                type="button"
+                onClick={() => void onOpenLocationSettings()}
+                className="px-3 py-1.5 rounded-xl text-[12px] font-semibold btn-primary active:opacity-80"
+              >
+                Buka Pengaturan iOS
+              </button>
+            ) : (
+              <span className="text-[11px] font-medium" style={{ color: 'var(--ios-secondary)' }}>
+                Buka Pengaturan iPhone &gt; Safari &gt; Lokasi (Lokasi Tepat: ON)
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void onRefreshPermissionStatus()}
+              className="px-3 py-1.5 rounded-xl text-[12px] font-medium flex items-center gap-1 active:opacity-75"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-label)' }}
+            >
+              <RefreshCw size={12} /> Cek Ulang
+            </button>
+          </div>
+        </div>
+      )}
 
       {gpsError && (
         <div
@@ -533,17 +658,80 @@ export function TripTrackerView({
             </div>
           )}
 
-          {activeTrip.points.length > 0 && (
-            <TripMap
-              points={activeTrip.points}
-              fuelStations={fuelStations}
-              liveMarker={{
-                lat: activeTrip.points[activeTrip.points.length - 1].lat,
-                lng: activeTrip.points[activeTrip.points.length - 1].lng,
-              }}
-              heightClass="h-44"
-              paused={pocketShieldOpen}
-            />
+          {(activeTrip.points.length > 0 || (activeTrip.rawPoints?.length ?? 0) > 0) && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="Lapisan jalur live"
+                  className="inline-flex rounded-full p-0.5 gap-0.5"
+                  style={{ backgroundColor: 'var(--ios-fill)' }}
+                >
+                  {(
+                    [
+                      { id: 'snapped', label: 'Snapped' },
+                      { id: 'filtered', label: 'Filtered' },
+                      { id: 'raw', label: 'Raw' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = liveLayerMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setLiveLayerMode(opt.id)}
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                          active ? 'btn-primary' : ''
+                        }`}
+                        style={active ? undefined : { color: 'var(--ios-secondary)' }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-[10px] truncate" style={{ color: 'var(--ios-secondary)' }}>
+                  {liveLayerMode === 'raw'
+                    ? 'Mentah'
+                    : liveLayerMode === 'snapped' && activeTrip.liveSnappedPolyline
+                    ? 'Snap Jalan (Live)'
+                    : liveLayerMode === 'snapped'
+                    ? 'Terfilter (Fallback Live)'
+                    : 'Terfilter Kalman'}
+                </span>
+              </div>
+              <TripMap
+                points={
+                  liveLayerMode === 'raw'
+                    ? activeTrip.rawPoints ?? activeTrip.points
+                    : activeTrip.points
+                }
+                polylineCoords={
+                  liveLayerMode === 'snapped' && activeTrip.liveSnappedPolyline
+                    ? decodePolyline(activeTrip.liveSnappedPolyline)
+                    : undefined
+                }
+                routeColor={
+                  liveLayerMode === 'raw'
+                    ? '#ef4444'
+                    : liveLayerMode === 'filtered'
+                    ? '#3b82f6'
+                    : undefined
+                }
+                fuelStations={fuelStations}
+                liveMarker={
+                  activeTrip.points.length > 0
+                    ? {
+                        lat: activeTrip.points[activeTrip.points.length - 1].lat,
+                        lng: activeTrip.points[activeTrip.points.length - 1].lng,
+                      }
+                    : null
+                }
+                heightClass="h-44"
+                paused={pocketShieldOpen}
+              />
+            </div>
           )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -639,14 +827,27 @@ export function TripTrackerView({
                 ? 'GPS latar belakang aktif'
                 : 'PWA: gunakan OLED agar GPS tetap aktif'}
             </span>
-            <button
-              type="button"
-              onClick={onSimulateMove}
-              className="font-medium px-2 py-0.5 rounded-md"
-              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
-            >
-              + Simulasi Gerak
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setDebugInitialTab('map');
+                  setDebugSheetOpen(true);
+                }}
+                className="font-medium px-2 py-0.5 rounded-md"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-label)' }}
+              >
+                Debug GPS
+              </button>
+              <button
+                type="button"
+                onClick={onSimulateMove}
+                className="font-medium px-2 py-0.5 rounded-md"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+              >
+                + Simulasi Gerak
+              </button>
+            </div>
           </div>
         </section>
       )}
@@ -932,6 +1133,31 @@ export function TripTrackerView({
             </div>
           </div>
 
+          {permNeedsAttention && (
+            <div
+              className="ios-card p-3 space-y-2"
+              style={{ borderColor: 'var(--ios-orange)' }}
+            >
+              <div className="text-[12px] font-semibold" style={{ color: 'var(--ios-orange)' }}>
+                ⚠ {permissionSummaryText}
+              </div>
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+                {permissionReport?.precise === false
+                  ? 'Aktifkan "Lokasi Tepat (Precise Location)" agar titik jalan akurat.'
+                  : 'Disarankan ubah izin ke "Selalu" & aktifkan "Lokasi Tepat" agar tracking background tetap penuh.'}
+              </p>
+              {isNativeApp() && (
+                <button
+                  type="button"
+                  onClick={() => void onOpenLocationSettings()}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold btn-primary"
+                >
+                  Buka Pengaturan iOS
+                </button>
+              )}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={startingTrip}
@@ -990,6 +1216,45 @@ export function TripTrackerView({
               </button>
             );
           })}
+
+          <div className="ios-card p-3.5 space-y-2.5 mt-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold">Status Izin &amp; Presisi GPS</span>
+              <button
+                type="button"
+                onClick={() => void onRefreshPermissionStatus()}
+                className="text-[11px] font-semibold px-2 py-1 rounded-lg flex items-center gap-1"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+              >
+                <RefreshCw size={11} /> Cek
+              </button>
+            </div>
+            <div
+              className="text-[13px] font-semibold"
+              style={{
+                color: permNeedsAttention
+                  ? 'var(--ios-orange)'
+                  : permissionReport?.authorization === 'always'
+                  ? 'var(--ios-green)'
+                  : 'var(--ios-label)',
+              }}
+            >
+              {permissionSummaryText}
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+              Filter hardware GPS: akurasi tinggi, <code>maximumAge: 0</code>, <code>distanceFilter: {TRACKING_CONFIG.distanceFilterMeters} m</code>.
+            </p>
+            {isNativeApp() && (
+              <button
+                type="button"
+                onClick={() => void onOpenLocationSettings()}
+                className="w-full py-2 rounded-xl text-[12px] font-semibold active:opacity-80"
+                style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+              >
+                Buka Pengaturan Lokasi iOS (Selalu &amp; Lokasi Tepat)
+              </button>
+            )}
+          </div>
         </div>
       </IosSheetDialog>
 
@@ -1209,6 +1474,23 @@ export function TripTrackerView({
           </div>
         </form>
       </IosSheetDialog>
+
+      <TripDebugSheet
+        open={debugSheetOpen}
+        onClose={() => setDebugSheetOpen(false)}
+        title={activeTrip?.title ?? 'Uji Lapangan Beatchis'}
+        startedAtIso={
+          activeTrip ? new Date(activeTrip.startedAt).toISOString() : new Date().toISOString()
+        }
+        distanceKm={activeTrip?.distanceKm ?? 0}
+        rawPoints={activeTrip?.rawPoints ?? activeTrip?.points ?? []}
+        filteredPoints={activeTrip?.points ?? []}
+        snappedCoords={
+          activeTrip?.liveSnappedPolyline ? decodePolyline(activeTrip.liveSnappedPolyline) : []
+        }
+        savedFilterStats={activeTrip?.filterStats}
+        initialTab={debugInitialTab}
+      />
     </div>
   );
 }

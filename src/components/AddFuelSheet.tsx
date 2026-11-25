@@ -3,6 +3,8 @@ import { MapPin, Settings2, Trash2 } from 'lucide-react';
 import type { FuelLog, Vehicle } from '../types/models';
 import { parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
 import { getFuelPrice } from '../utils/fuelPrices';
+import { getCurrentPositionSample } from '../utils/locationProvider';
+import { TRACKING_CONFIG } from '../tracking/config';
 import { FuelTypeSelect } from './FuelTypeSelect';
 import { IosSheetDialog } from './IosSheetDialog';
 import { ThemedDateTimeField } from './ThemedDateTimeField';
@@ -161,24 +163,19 @@ export function AddFuelSheet({
   };
 
   const handleDetectLocation = () => {
-    if (!('geolocation' in navigator)) return;
     setLocLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
+    void getCurrentPositionSample(TRACKING_CONFIG.positionTimeoutMs).then((sample) => {
+      if (sample) {
         setCoords({
-          lat: Number(pos.coords.latitude.toFixed(6)),
-          lng: Number(pos.coords.longitude.toFixed(6)),
+          lat: Number(sample.latitude.toFixed(6)),
+          lng: Number(sample.longitude.toFixed(6)),
         });
         if (!stationName) {
           setStationName('SPBU Terdekat (GPS)');
         }
-        setLocLoading(false);
-      },
-      () => {
-        setLocLoading(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+      }
+      setLocLoading(false);
+    });
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {

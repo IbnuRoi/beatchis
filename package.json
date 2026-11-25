@@ -7,11 +7,13 @@
     "dev": "vite",
     "dev:worker": "wrangler dev",
     "build": "tsc -b && tsc -p tsconfig.worker.json && vite build",
+    "test": "node --test src/tracking/filter.test.ts src/tracking/mapMatching.test.ts src/tracking/persistence.test.ts src/tracking/exportTrack.test.ts",
     "preview": "vite preview",
     "db:migrate:local": "wrangler d1 migrations apply beatchis-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply beatchis-db --remote",
     "deploy": "npm run build && wrangler deploy",
-    "cap:sync": "npm run build && cap sync ios"
+    "cap:sync": "npm run build && cap sync ios",
+    "postinstall": "node scripts/patch-ios-location.mjs"
   },
   "dependencies": {
     "@capacitor-community/background-geolocation": "^1.3.1",

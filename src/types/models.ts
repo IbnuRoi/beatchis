@@ -1,3 +1,5 @@
+import type { FilterStats } from '../tracking/filter';
+
 export type VehicleType = 'car' | 'motorcycle';
 
 export interface Vehicle {
@@ -84,6 +86,13 @@ export interface TripRecord {
   estimatedFuelLiters: number;
   estimatedCost: number;
   encodedPolyline: string;
+  rawPolyline?: string;
+  filteredPolyline?: string;
+  snappedPolyline?: string;
+  snappedToRoad?: boolean;
+  rawPoints?: GeoPoint[];
+  filteredPoints?: GeoPoint[];
+  filterStats?: FilterStats;
   startLat: number;
   startLng: number;
   endLat: number;
@@ -126,6 +135,9 @@ export interface ActiveTripState {
   maxSpeedKmh: number;
   startAddress?: string;
   points: GeoPoint[];
+  rawPoints?: GeoPoint[];
+  liveSnappedPolyline?: string;
+  filterStats?: FilterStats;
   updatedAt: number;
 }
 

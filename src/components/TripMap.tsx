@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import { TRACKING_CONFIG } from '../tracking/config';
 import type { FuelLog, GeoPoint } from '../types/models';
 
 export interface ColoredRouteSegment {
@@ -7,10 +8,21 @@ export interface ColoredRouteSegment {
   color: string;
 }
 
+export interface DebugMapOverlay {
+  showRaw: boolean;
+  showFiltered: boolean;
+  showSnapped: boolean;
+  rawPoints: GeoPoint[];
+  filteredPoints: GeoPoint[];
+  snappedCoords: [number, number][];
+}
+
 interface TripMapProps {
   points?: GeoPoint[];
   polylineCoords?: [number, number][];
   coloredSegments?: ColoredRouteSegment[];
+  routeColor?: string;
+  debugOverlay?: DebugMapOverlay;
   fuelStations?: FuelLog[];
   liveMarker?: { lat: number; lng: number } | null;
   heightClass?: string;
@@ -33,6 +45,8 @@ export function TripMap({
   points,
   polylineCoords,
   coloredSegments,
+  routeColor,
+  debugOverlay,
   fuelStations = [],
   liveMarker,
   heightClass = 'h-64',
@@ -153,12 +167,93 @@ export function TripMap({
         ? polylineCoords
         : (points ?? []).map((p) => [p.lat, p.lng]);
 
-    const boundsCoords: [number, number][] = [...coords];
+    const boundsCoords: [number, number][] = [];
 
-    if (coords.length >= 2) {
-      // Soft indigo under-glow to blend route into Beatchis Midnight Indigo & Slate theme
+    if (debugOverlay) {
+      const samplePoints = (pts: GeoPoint[]): GeoPoint[] => {
+        const cap = TRACKING_CONFIG.debugMaxRenderedPointMarkers;
+        if (pts.length <= cap) return pts;
+        const step = (pts.length - 1) / (cap - 1);
+        const out: GeoPoint[] = [];
+        for (let i = 0; i < cap; i++) {
+          out.push(pts[Math.round(i * step)]);
+        }
+        return out;
+      };
+
+      if (debugOverlay.showRaw && debugOverlay.rawPoints.length > 0) {
+        const rawLine = debugOverlay.rawPoints.map((p): [number, number] => [p.lat, p.lng]);
+        boundsCoords.push(...rawLine);
+        if (rawLine.length >= 2) {
+          L.polyline(rawLine, {
+            color: '#ef4444',
+            weight: 2.5,
+            opacity: 0.75,
+            dashArray: '5, 5',
+          }).addTo(group);
+        }
+        for (const [idx, p] of samplePoints(debugOverlay.rawPoints).entries()) {
+          L.circleMarker([p.lat, p.lng], {
+            radius: 3.5,
+            fillColor: '#ef4444',
+            color: '#ffffff',
+            weight: 1,
+            fillOpacity: 0.9,
+          })
+            .bindPopup(
+              `<b>Raw #${idx + 1}</b><br/>Accuracy: ±${
+                typeof p.accuracy === 'number' ? Math.round(p.accuracy) : '—'
+              } m`
+            )
+            .addTo(group);
+        }
+      }
+
+      if (debugOverlay.showFiltered && debugOverlay.filteredPoints.length > 0) {
+        const filtLine = debugOverlay.filteredPoints.map((p): [number, number] => [p.lat, p.lng]);
+        boundsCoords.push(...filtLine);
+        if (filtLine.length >= 2) {
+          L.polyline(filtLine, {
+            color: '#3b82f6',
+            weight: 4,
+            opacity: 0.9,
+            lineJoin: 'round',
+          }).addTo(group);
+        }
+        for (const [idx, p] of samplePoints(debugOverlay.filteredPoints).entries()) {
+          L.circleMarker([p.lat, p.lng], {
+            radius: 4,
+            fillColor: '#3b82f6',
+            color: '#ffffff',
+            weight: 1.5,
+            fillOpacity: 0.95,
+          })
+            .bindPopup(
+              `<b>Filtered #${idx + 1}</b><br/>Accuracy: ±${
+                typeof p.accuracy === 'number' ? Math.round(p.accuracy) : '—'
+              } m`
+            )
+            .addTo(group);
+        }
+      }
+
+      if (debugOverlay.showSnapped && debugOverlay.snappedCoords.length >= 2) {
+        boundsCoords.push(...debugOverlay.snappedCoords);
+        L.polyline(debugOverlay.snappedCoords, {
+          color: '#10b981',
+          weight: 5,
+          opacity: 0.92,
+          lineJoin: 'round',
+        })
+          .bindPopup('Jalur Snapped (Jalan Raya)')
+          .addTo(group);
+      }
+    } else if (coords.length >= 2) {
+      boundsCoords.push(...coords);
+      // Soft under-glow to blend route into Beatchis Midnight Indigo & Slate theme
+      const activePrimaryColor = routeColor ?? (isDark ? '#818cf8' : '#4f46e5');
       L.polyline(coords, {
-        color: isDark ? '#818cf8' : '#4f46e5',
+        color: activePrimaryColor,
         weight: 10,
         opacity: isDark ? 0.28 : 0.18,
         lineJoin: 'round',
@@ -179,7 +274,7 @@ export function TripMap({
         }
       } else {
         L.polyline(coords, {
-          color: isDark ? '#818cf8' : '#4f46e5',
+          color: activePrimaryColor,
           weight: 5,
           opacity: 0.94,
           lineJoin: 'round',
@@ -210,6 +305,8 @@ export function TripMap({
           .bindPopup('Titik Selesai')
           .addTo(group);
       }
+    } else {
+      boundsCoords.push(...coords);
     }
 
     if (liveMarker) {
@@ -257,7 +354,7 @@ export function TripMap({
     } else if (boundsCoords.length === 1) {
       map.setView(boundsCoords[0], 15);
     }
-  }, [points, polylineCoords, coloredSegments, fuelStations, liveMarker, paused, isVisible, isDark]);
+  }, [points, polylineCoords, coloredSegments, routeColor, debugOverlay, fuelStations, liveMarker, paused, isVisible, isDark]);
 
   return (
     <div
