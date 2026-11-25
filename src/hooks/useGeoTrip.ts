@@ -11,6 +11,7 @@ import {
   haversineKm,
 } from '../utils/calculations';
 import { formatCoordFallback, reverseGeocodeStreet } from '../utils/geocoding';
+import { addDismissedActiveTripId } from '../utils/db';
 import {
   getCurrentPositionSample,
   isNativeApp,
@@ -66,6 +67,8 @@ export function useGeoTrip({
   const lastMovedAtRef = useRef<number>(0);
   const lastNotifiedAtRef = useRef<number>(0);
   const lastNotifiedStatusRef = useRef<string | null>(null);
+  const lastHydratedTripIdRef = useRef<string | null>(initialActiveTrip?.id ?? null);
+  const dismissedTripIdsRef = useRef<Set<string>>(new Set());
   const avgKmPerLiterRef = useRef(avgKmPerLiter);
   avgKmPerLiterRef.current = avgKmPerLiter;
   const lastPricePerLiterRef = useRef(lastPricePerLiter);
@@ -99,12 +102,27 @@ export function useGeoTrip({
     });
   }, []);
 
-  // Sync external initial/remote activeTrip if changed
+  // Hydrate initial/remote activeTrip once per ID without ever resurrecting dismissed trips
   useEffect(() => {
-    if (!activeTrip && initialActiveTrip) {
-      setActiveTrip(initialActiveTrip);
+    if (!initialActiveTrip) {
+      if (
+        lastHydratedTripIdRef.current !== null &&
+        activeTripRef.current?.id === lastHydratedTripIdRef.current
+      ) {
+        setActiveTrip(null);
+      }
+      lastHydratedTripIdRef.current = null;
+      return;
     }
-  }, [initialActiveTrip, activeTrip]);
+    if (
+      dismissedTripIdsRef.current.has(initialActiveTrip.id) ||
+      lastHydratedTripIdRef.current === initialActiveTrip.id
+    ) {
+      return;
+    }
+    lastHydratedTripIdRef.current = initialActiveTrip.id;
+    setActiveTrip((prev) => prev ?? initialActiveTrip);
+  }, [initialActiveTrip]);
 
   const acquireWakeLock = useCallback(async () => {
     try {
@@ -506,6 +524,7 @@ export function useGeoTrip({
         ? { lat: initialPosition.lat, lng: initialPosition.lng, timestamp: now }
         : null;
       lastMovedAtRef.current = now;
+      lastHydratedTripIdRef.current = newTrip.id;
       setActiveTrip(newTrip);
       if (screenMode !== 'allow-off') {
         await acquireWakeLock();
@@ -713,9 +732,12 @@ export function useGeoTrip({
         updatedAt: new Date(now).toISOString(),
       };
 
+      dismissedTripIdsRef.current.add(activeTrip.id);
+      lastHydratedTripIdRef.current = null;
       setActiveTrip(null);
       lastNotifiedStatusRef.current = null;
       void clearTripNotification();
+      await addDismissedActiveTripId(activeTrip.id);
       await onPersistActiveTrip(null);
       await onCompleteTrip(record);
       return record;
@@ -732,6 +754,12 @@ export function useGeoTrip({
 
   const discardTrip = useCallback(async () => {
     await releaseWakeLock();
+    const target = activeTripRef.current;
+    if (target) {
+      dismissedTripIdsRef.current.add(target.id);
+      await addDismissedActiveTripId(target.id);
+    }
+    lastHydratedTripIdRef.current = null;
     setActiveTrip(null);
     lastNotifiedStatusRef.current = null;
     void clearTripNotification();

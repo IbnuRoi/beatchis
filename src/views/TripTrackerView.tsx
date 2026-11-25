@@ -168,6 +168,8 @@ export function TripTrackerView({
   const [unlockProgress, setUnlockProgress] = useState(0);
   const unlockTimerRef = useRef<number | null>(null);
   const unlockGuardTimerRef = useRef<number | null>(null);
+  const holdStartedAtRef = useRef<number>(0);
+  const emergencyTapRef = useRef<{ count: number; lastAt: number }>({ count: 0, lastAt: 0 });
 
   // Confirm discard active trip modal
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
@@ -284,17 +286,51 @@ export function TripTrackerView({
   }, [activeTrip, screenMode]);
 
   useEffect(() => {
-    return () => {
+    const clearStuckTimers = () => {
       if (unlockTimerRef.current !== null) {
         window.clearInterval(unlockTimerRef.current);
+        unlockTimerRef.current = null;
       }
+      holdStartedAtRef.current = 0;
+      setUnlockProgress(0);
+    };
+
+    const handleVisibilityOrPageHide = () => {
+      clearStuckTimers();
+      if (document.visibilityState === 'hidden') {
+        if (unlockGuardTimerRef.current !== null) {
+          window.clearTimeout(unlockGuardTimerRef.current);
+          unlockGuardTimerRef.current = null;
+        }
+        setUnlockGuardActive(false);
+        // Auto-exit OLED black shield when device locks/minimizes so waking never gets stuck black
+        setPocketShieldOpen(false);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityOrPageHide);
+    window.addEventListener('pagehide', handleVisibilityOrPageHide);
+    window.addEventListener('blur', clearStuckTimers);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrPageHide);
+      window.removeEventListener('pagehide', handleVisibilityOrPageHide);
+      window.removeEventListener('blur', clearStuckTimers);
+      clearStuckTimers();
       if (unlockGuardTimerRef.current !== null) {
         window.clearTimeout(unlockGuardTimerRef.current);
+        unlockGuardTimerRef.current = null;
       }
     };
   }, []);
 
   const dismissPocketShieldSafely = () => {
+    if (unlockTimerRef.current !== null) {
+      window.clearInterval(unlockTimerRef.current);
+      unlockTimerRef.current = null;
+    }
+    holdStartedAtRef.current = 0;
+    emergencyTapRef.current = { count: 0, lastAt: 0 };
     setUnlockProgress(0);
     setPocketShieldOpen(false);
     setUnlockGuardActive(true);
@@ -304,32 +340,49 @@ export function TripTrackerView({
     unlockGuardTimerRef.current = window.setTimeout(() => {
       unlockGuardTimerRef.current = null;
       setUnlockGuardActive(false);
-    }, 650);
+    }, 550);
   };
+
+  const HOLD_UNLOCK_MS = 700;
 
   const startUnlockHold = () => {
-    if (unlockTimerRef.current !== null) return;
-    const started = Date.now();
-    const holdMs = 1000;
-    unlockTimerRef.current = window.setInterval(() => {
-      const pct = Math.min(100, ((Date.now() - started) / holdMs) * 100);
-      setUnlockProgress(pct);
-      if (pct >= 100) {
-        if (unlockTimerRef.current !== null) {
-          window.clearInterval(unlockTimerRef.current);
-          unlockTimerRef.current = null;
-        }
-        dismissPocketShieldSafely();
-      }
-    }, 30);
-  };
-
-  const cancelUnlockHold = () => {
     if (unlockTimerRef.current !== null) {
       window.clearInterval(unlockTimerRef.current);
       unlockTimerRef.current = null;
     }
-    setUnlockProgress(0);
+    const started = Date.now();
+    holdStartedAtRef.current = started;
+    unlockTimerRef.current = window.setInterval(() => {
+      const pct = Math.min(100, ((Date.now() - started) / HOLD_UNLOCK_MS) * 100);
+      setUnlockProgress(pct);
+      if (pct >= 100) {
+        dismissPocketShieldSafely();
+      }
+    }, 25);
+  };
+
+  const finishOrCancelUnlockHold = () => {
+    const heldMs = holdStartedAtRef.current > 0 ? Date.now() - holdStartedAtRef.current : 0;
+    if (unlockTimerRef.current !== null) {
+      window.clearInterval(unlockTimerRef.current);
+      unlockTimerRef.current = null;
+    }
+    holdStartedAtRef.current = 0;
+    if (heldMs >= HOLD_UNLOCK_MS) {
+      dismissPocketShieldSafely();
+    } else {
+      setUnlockProgress(0);
+    }
+  };
+
+  const handleShieldEmergencyTap = () => {
+    const now = Date.now();
+    const prev = emergencyTapRef.current;
+    const count = now - prev.lastAt <= 1400 ? prev.count + 1 : 1;
+    emergencyTapRef.current = { count, lastAt: now };
+    if (count >= 3) {
+      dismissPocketShieldSafely();
+    }
   };
 
   const openSaveDialog = () => {
@@ -992,12 +1045,8 @@ export function TripTrackerView({
           aria-modal="true"
           aria-label="Mode Layar Hitam OLED"
           onClick={(e) => {
-            e.preventDefault();
             e.stopPropagation();
-          }}
-          onTouchEnd={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
+            handleShieldEmergencyTap();
           }}
           className="fixed inset-0 z-50 bg-black text-white/60 flex flex-col items-center justify-between px-6 py-12 select-none touch-none"
         >
@@ -1024,31 +1073,32 @@ export function TripTrackerView({
             <button
               type="button"
               onPointerDown={(e) => {
-                e.preventDefault();
                 e.stopPropagation();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore if pointer capture unsupported
+                }
                 startUnlockHold();
               }}
               onPointerUp={(e) => {
-                e.preventDefault();
                 e.stopPropagation();
-                cancelUnlockHold();
-              }}
-              onPointerLeave={(e) => {
-                e.stopPropagation();
-                cancelUnlockHold();
+                try {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                } catch {
+                  // Ignore
+                }
+                finishOrCancelUnlockHold();
               }}
               onPointerCancel={(e) => {
                 e.stopPropagation();
-                cancelUnlockHold();
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                cancelUnlockHold();
+                finishOrCancelUnlockHold();
               }}
               onClick={(e) => {
-                e.preventDefault();
                 e.stopPropagation();
+                handleShieldEmergencyTap();
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1063,40 +1113,23 @@ export function TripTrackerView({
                 style={{ width: `${unlockProgress}%` }}
               />
               <Unlock size={16} className="relative" />
-              <span className="relative">Tahan 1 detik untuk buka layar</span>
+              <span className="relative">Tahan untuk buka layar</span>
             </button>
-            <p className="text-[11px] text-white/30">
-              Sentuhan di dalam saku terkunci & peta dijeda agar tetap dingin.
+            <p className="text-[11px] text-white/35">
+              Tahan tombol 0,7 detik atau ketuk layar 3× untuk keluar.
             </p>
           </div>
         </div>
       )}
 
-      {/* Absorb iOS Safari PWA ghost clicks for 650ms immediately after exiting OLED shield */}
+      {/* Absorb iOS Safari PWA ghost clicks for 550ms immediately after exiting OLED shield */}
       {unlockGuardActive && (
         <div
           aria-hidden="true"
           className="fixed inset-0 z-50 bg-transparent touch-none"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onPointerUp={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onTouchStart={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onTouchEnd={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
         />
       )}
 

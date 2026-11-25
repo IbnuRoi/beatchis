@@ -385,3 +385,31 @@ export async function setLocalAuthUnlocked(unlocked: boolean): Promise<void> {
   const db = await getDB();
   await db.put('meta', unlocked, 'authUnlocked');
 }
+
+export async function getPendingClearActiveTrip(): Promise<boolean> {
+  const db = await getDB();
+  return (await db.get('meta', 'pendingClearActiveTrip')) === true;
+}
+
+export async function setPendingClearActiveTrip(pending: boolean): Promise<void> {
+  const db = await getDB();
+  if (pending) {
+    await db.put('meta', true, 'pendingClearActiveTrip');
+  } else {
+    await db.delete('meta', 'pendingClearActiveTrip');
+  }
+}
+
+export async function getDismissedActiveTripIds(): Promise<string[]> {
+  const db = await getDB();
+  const val = await db.get('meta', 'dismissedActiveTripIds');
+  return Array.isArray(val) ? (val.filter((x): x is string => typeof x === 'string')) : [];
+}
+
+export async function addDismissedActiveTripId(tripId: string): Promise<void> {
+  if (!tripId) return;
+  const db = await getDB();
+  const current = await getDismissedActiveTripIds();
+  const next = [tripId, ...current.filter((id) => id !== tripId)].slice(0, 30);
+  await db.put('meta', next, 'dismissedActiveTripIds');
+}

@@ -37,7 +37,9 @@ import {
   deleteTrip,
   deleteVehicle,
   enqueueSyncMutation,
+  getDismissedActiveTripIds,
   getLocalAuthUnlocked,
+  getPendingClearActiveTrip,
   getPendingSyncMutations,
   getSessionProfile,
   getSessionUserId,
@@ -54,6 +56,7 @@ import {
   saveVehicle,
   setActiveVehicleId,
   setLocalAuthUnlocked,
+  setPendingClearActiveTrip,
   setSessionProfile,
   setSessionUserId,
   syncChannel,
@@ -176,8 +179,21 @@ export function useFuelioStore() {
     await flushSyncQueue();
     setIsSyncing(true);
     try {
-      const cloud = await fetchCloudSnapshot();
-      const localSnap = await loadAllData();
+      if (await getPendingClearActiveTrip()) {
+        try {
+          await pushMetaValue('activeTrip', null);
+          await setPendingClearActiveTrip(false);
+        } catch {
+          // Will keep respecting local clear via stillPendingClear check below
+        }
+      }
+
+      const [cloud, localSnap, dismissedIds, stillPendingClear] = await Promise.all([
+        fetchCloudSnapshot(),
+        loadAllData(),
+        getDismissedActiveTripIds(),
+        getPendingClearActiveTrip(),
+      ]);
 
       if (cloud.vehicles.length > 0) {
         await replaceAllData({
@@ -188,8 +204,22 @@ export function useFuelioStore() {
           reminders: cloud.reminders,
           activeVehicleId: cloud.activeVehicleId ?? cloud.vehicles[0]?.id ?? null,
         });
-        if (cloud.activeTrip !== undefined) {
-          await saveActiveTrip(cloud.activeTrip);
+        const cloudActive = cloud.activeTrip;
+        const alreadyCompleted =
+          Boolean(cloudActive) && cloud.trips.some((t) => t.id === cloudActive!.id);
+        const shouldSuppressActiveTrip =
+          Boolean(cloudActive) &&
+          (stillPendingClear ||
+            alreadyCompleted ||
+            dismissedIds.includes(cloudActive!.id));
+
+        if (shouldSuppressActiveTrip) {
+          await saveActiveTrip(null);
+          void pushMetaValue('activeTrip', null)
+            .then(() => setPendingClearActiveTrip(false))
+            .catch(() => {});
+        } else if (cloudActive !== undefined) {
+          await saveActiveTrip(cloudActive);
         }
         if (cloud.settings) {
           await saveSettings({ ...DEFAULT_SETTINGS, ...cloud.settings });
@@ -388,6 +418,8 @@ export function useFuelioStore() {
     }
     await setLocalAuthUnlocked(false);
     await setSessionProfile(null);
+    await saveActiveTrip(null);
+    setInitialActiveTrip(null);
     setAuth({
       checked: true,
       authenticated: false,
@@ -660,15 +692,32 @@ export function useFuelioStore() {
 
   const persistActiveTrip = useCallback(
     async (trip: ActiveTripState | null) => {
+      setInitialActiveTrip(trip);
+      if (trip === null) {
+        await setPendingClearActiveTrip(true);
+        await saveActiveTrip(null);
+        if (auth.authenticated && (typeof navigator === 'undefined' || navigator.onLine)) {
+          lastLiveSyncAtRef.current = Date.now();
+          try {
+            await pushMetaValue('activeTrip', null);
+            await setPendingClearActiveTrip(false);
+          } catch {
+            // Keep pendingClearActiveTrip true so next online sync clears cloud activeTrip
+          }
+        }
+        return;
+      }
+
+      await setPendingClearActiveTrip(false);
       await saveActiveTrip(trip);
       const now = Date.now();
       if (
         auth.authenticated &&
         (typeof navigator === 'undefined' || navigator.onLine) &&
-        (trip === null || now - lastLiveSyncAtRef.current > 5000)
+        now - lastLiveSyncAtRef.current > 5000
       ) {
         lastLiveSyncAtRef.current = now;
-        const trimmed = trip ? { ...trip, points: trip.points.slice(-120) } : null;
+        const trimmed = { ...trip, points: trip.points.slice(-120) };
         void pushMetaValue('activeTrip', trimmed).catch(() => {});
       }
     },
@@ -710,7 +759,9 @@ export function useFuelioStore() {
 
   const wipeLogsOnly = useCallback(async () => {
     await clearPendingSyncMutations();
+    await setPendingClearActiveTrip(false);
     await clearLogsOnly();
+    setInitialActiveTrip(null);
     await refreshFromLocal();
     if (auth.authenticated && (typeof navigator === 'undefined' || navigator.onLine)) {
       await clearLogsCloudData();
@@ -719,7 +770,9 @@ export function useFuelioStore() {
 
   const wipeAllData = useCallback(async () => {
     await clearPendingSyncMutations();
+    await setPendingClearActiveTrip(false);
     await clearAllData();
+    setInitialActiveTrip(null);
     await refreshFromLocal();
     if (auth.authenticated && (typeof navigator === 'undefined' || navigator.onLine)) {
       await clearAllCloudData();
