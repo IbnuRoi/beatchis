@@ -24,7 +24,7 @@ function buildApiUrl(path: string): string {
 }
 
 async function getStoredBearerToken(): Promise<string | null> {
-  if (!Capacitor.isNativePlatform() && !API_BASE) return null;
+  if (!Capacitor.isNativePlatform()) return null;
   try {
     const { value } = await Preferences.get({ key: TOKEN_PREF_KEY });
     return value ?? null;
@@ -34,7 +34,7 @@ async function getStoredBearerToken(): Promise<string | null> {
 }
 
 async function setStoredBearerToken(token: string | null): Promise<void> {
-  if (!Capacitor.isNativePlatform() && !API_BASE) return;
+  if (!Capacitor.isNativePlatform()) return;
   try {
     if (token) {
       await Preferences.set({ key: TOKEN_PREF_KEY, value: token });
@@ -78,12 +78,14 @@ export class ApiHttpError extends Error {
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const token = await getStoredBearerToken();
+  const isNative = Capacitor.isNativePlatform();
+  const token = isNative ? await getStoredBearerToken() : null;
   const res = await fetch(buildApiUrl(url), {
     credentials: 'include',
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(isNative ? { 'X-Beatchis-Client': 'capacitor' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
@@ -133,7 +135,7 @@ export async function loginWithPassword(
     body: JSON.stringify({ username, password }),
   });
 
-  if (res.token) {
+  if (Capacitor.isNativePlatform() && res.token) {
     await setStoredBearerToken(res.token);
   }
 

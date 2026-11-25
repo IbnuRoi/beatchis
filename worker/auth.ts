@@ -5,6 +5,7 @@ import type { Env, UserRole, UserRow } from './types';
 const SESSION_COOKIE = 'beatchis_session';
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30 hari
 const MAX_FAILED_ATTEMPTS = 5;
+const MAX_IP_FAILED_ATTEMPTS = 20;
 const LOCKOUT_WINDOW_MS = 5 * 60 * 1000;
 const PBKDF2_ITERATIONS = 100_000;
 export const ADMIN_OWNER_ID = 'admin-owner';
@@ -22,6 +23,7 @@ interface SessionPayload {
   displayName: string;
   role: UserRole;
   ver: number;
+  jti?: string;
   iat: number;
   exp: number;
 }
@@ -146,6 +148,7 @@ export async function signSessionToken(
     displayName: user.displayName,
     role: user.role,
     ver: user.tokenVersion,
+    jti: crypto.randomUUID(),
     iat: now,
     exp: now + SESSION_TTL_SEC,
   };
@@ -292,13 +295,16 @@ async function verifyCloudflareAccessJwt(
       kid?: string;
       alg?: string;
     };
+    if (header.alg !== 'RS256') return null;
     const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(parts[1]))) as {
       aud?: string[] | string;
       exp?: number;
+      iss?: string;
       email?: string;
     };
 
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) return null;
+    if (payload.iss !== `https://${teamDomain}`) return null;
     const audList = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
     if (!audList.includes(expectedAud)) return null;
     if (allowedEmail && payload.email?.toLowerCase() !== allowedEmail.toLowerCase()) {
@@ -367,6 +373,18 @@ async function validateActiveUserFromPayload(
 
   if (!row || row.is_active !== 1) return null;
   if (typeof payload.ver === 'number' && row.token_version !== payload.ver) return null;
+
+  if (payload.jti) {
+    try {
+      const revoked = await db
+        .prepare('SELECT jti FROM revoked_tokens WHERE jti = ?')
+        .bind(payload.jti)
+        .first<{ jti: string }>();
+      if (revoked) return null;
+    } catch {
+      // Table may not exist before 0005 migration is applied
+    }
+  }
 
   // Throttle last_seen_at updates to once every 5 minutes
   const lastSeenMs = row.last_seen_at ? new Date(row.last_seen_at).getTime() : 0;
@@ -485,6 +503,35 @@ export function setSessionCookie(c: Context<HonoBindings>, token: string): void 
   });
 }
 
+export async function revokeCurrentSession(c: Context<HonoBindings>): Promise<void> {
+  const secret = c.env.AUTH_SECRET;
+  if (!secret) return;
+
+  const tokens: string[] = [];
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) tokens.push(bearer);
+  }
+  const cookieToken = getCookie(c, SESSION_COOKIE);
+  if (cookieToken) tokens.push(cookieToken);
+
+  for (const rawToken of tokens) {
+    const payload = await verifySessionToken(secret, rawToken);
+    if (payload?.jti) {
+      try {
+        await c.env.DB.prepare(
+          'INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)'
+        )
+          .bind(payload.jti, payload.exp)
+          .run();
+      } catch {
+        // Ignore if table not yet migrated
+      }
+    }
+  }
+}
+
 export function clearSessionCookie(c: Context<HonoBindings>): void {
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
 }
@@ -494,11 +541,23 @@ interface RateLimitState {
   resetAt: number;
 }
 
-export async function checkLoginRateLimit(
+function buildRateLimitKeys(scopeKey: string, clientIp?: string): { userKey: string; ipKey?: string } {
+  const cleanUser = normalizeUsername(scopeKey) || 'global';
+  const cleanIp = (clientIp ?? '').trim().slice(0, 64);
+  if (!cleanIp || cleanIp === 'unknown') {
+    return { userKey: `_auth_rate_limit:${cleanUser}` };
+  }
+  return {
+    userKey: `_auth_rate_limit:ipuser:${cleanIp}:${cleanUser}`,
+    ipKey: `_auth_rate_limit:ip:${cleanIp}`,
+  };
+}
+
+async function readRateLimitEntry(
   db: D1Database,
-  scopeKey = 'global'
+  key: string,
+  maxAttempts: number
 ): Promise<{ blocked: boolean; retryAfterSec: number }> {
-  const key = `_auth_rate_limit:${normalizeUsername(scopeKey) || 'global'}`;
   const row = await db
     .prepare('SELECT value_json FROM system_kv WHERE key = ?')
     .bind(key)
@@ -509,7 +568,7 @@ export async function checkLoginRateLimit(
     const state = JSON.parse(row.value_json) as RateLimitState;
     const now = Date.now();
     if (now > state.resetAt) return { blocked: false, retryAfterSec: 0 };
-    if (state.count >= MAX_FAILED_ATTEMPTS) {
+    if (state.count >= maxAttempts) {
       return { blocked: true, retryAfterSec: Math.ceil((state.resetAt - now) / 1000) };
     }
     return { blocked: false, retryAfterSec: 0 };
@@ -518,9 +577,8 @@ export async function checkLoginRateLimit(
   }
 }
 
-export async function recordLoginFailure(db: D1Database, scopeKey = 'global'): Promise<void> {
+async function incrementRateLimitKey(db: D1Database, key: string): Promise<void> {
   const now = Date.now();
-  const key = `_auth_rate_limit:${normalizeUsername(scopeKey) || 'global'}`;
   const row = await db
     .prepare('SELECT value_json FROM system_kv WHERE key = ?')
     .bind(key)
@@ -546,7 +604,36 @@ export async function recordLoginFailure(db: D1Database, scopeKey = 'global'): P
     .run();
 }
 
-export async function resetLoginFailures(db: D1Database, scopeKey = 'global'): Promise<void> {
-  const key = `_auth_rate_limit:${normalizeUsername(scopeKey) || 'global'}`;
-  await db.prepare('DELETE FROM system_kv WHERE key = ?').bind(key).run();
+export async function checkLoginRateLimit(
+  db: D1Database,
+  scopeKey = 'global',
+  clientIp?: string
+): Promise<{ blocked: boolean; retryAfterSec: number }> {
+  const { userKey, ipKey } = buildRateLimitKeys(scopeKey, clientIp);
+  const checks = [readRateLimitEntry(db, userKey, MAX_FAILED_ATTEMPTS)];
+  if (ipKey) checks.push(readRateLimitEntry(db, ipKey, MAX_IP_FAILED_ATTEMPTS));
+  const results = await Promise.all(checks);
+  const blocked = results.find((r) => r.blocked);
+  return blocked ?? { blocked: false, retryAfterSec: 0 };
+}
+
+export async function recordLoginFailure(
+  db: D1Database,
+  scopeKey = 'global',
+  clientIp?: string
+): Promise<void> {
+  const { userKey, ipKey } = buildRateLimitKeys(scopeKey, clientIp);
+  await incrementRateLimitKey(db, userKey);
+  if (ipKey) {
+    await incrementRateLimitKey(db, ipKey);
+  }
+}
+
+export async function resetLoginFailures(
+  db: D1Database,
+  scopeKey = 'global',
+  clientIp?: string
+): Promise<void> {
+  const { userKey } = buildRateLimitKeys(scopeKey, clientIp);
+  await db.prepare('DELETE FROM system_kv WHERE key = ?').bind(userKey).run();
 }

@@ -10,6 +10,7 @@ import {
   requireAuth,
   resetLoginFailures,
   resolveAuthStatus,
+  revokeCurrentSession,
   setSessionCookie,
   signSessionToken,
   type HonoBindings,
@@ -30,35 +31,56 @@ import {
 } from './db';
 import type {
   Env,
-  ExpenseLog,
-  FuelLog,
-  Reminder,
   RetentionPolicy,
-  SyncMutation,
-  TripRecord,
-  Vehicle,
 } from './types';
+import {
+  validateMetaValueSize,
+  validateReplaceAllBody,
+  validateSyncMutations,
+} from './validation';
 
 const app = new Hono<HonoBindings>();
 
-const ALLOWED_NATIVE_ORIGINS = new Set([
+const PROD_NATIVE_ORIGINS = new Set([
   'capacitor://localhost',
   'ionic://localhost',
-  'http://localhost',
   'https://localhost',
+]);
+
+const DEV_ONLY_ORIGINS = new Set([
+  'http://localhost',
   'http://localhost:5173',
   'http://127.0.0.1:8787',
 ]);
 
+app.use('/api/*', async (c, next) => {
+  await next();
+  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Frame-Options', 'DENY');
+});
+
 app.use(
   '/api/*',
   cors({
-    origin: (origin) => {
-      if (!origin) return '*';
-      return ALLOWED_NATIVE_ORIGINS.has(origin) ? origin : '';
+    origin: (origin, c) => {
+      if (!origin) return '';
+      try {
+        const selfOrigin = new URL(c.req.url).origin;
+        if (origin === selfOrigin) return origin;
+      } catch {
+        // ignore URL parse error
+      }
+      if (PROD_NATIVE_ORIGINS.has(origin)) return origin;
+      if (c.env.ENVIRONMENT !== 'production' && DEV_ONLY_ORIGINS.has(origin)) {
+        return origin;
+      }
+      return '';
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Beatchis-Client'],
     credentials: true,
     maxAge: 86400,
   })
@@ -94,7 +116,8 @@ app.post('/api/auth/login', async (c) => {
       : getConfiguredAdminUsername(c.env);
   const password = typeof body.password === 'string' ? body.password : '';
 
-  const rateLimit = await checkLoginRateLimit(c.env.DB, rawUsername);
+  const clientIp = c.req.header('CF-Connecting-IP') ?? 'unknown';
+  const rateLimit = await checkLoginRateLimit(c.env.DB, rawUsername, clientIp);
   if (rateLimit.blocked) {
     return c.json(
       {
@@ -106,11 +129,11 @@ app.post('/api/auth/login', async (c) => {
 
   const user = await authenticateWithCredentials(c.env.DB, c.env, rawUsername, password);
   if (!user) {
-    await recordLoginFailure(c.env.DB, rawUsername);
+    await recordLoginFailure(c.env.DB, rawUsername, clientIp);
     return c.json({ error: 'Username atau password salah, atau akun dinonaktifkan.' }, 401);
   }
 
-  await resetLoginFailures(c.env.DB, rawUsername);
+  await resetLoginFailures(c.env.DB, rawUsername, clientIp);
   const token = await signSessionToken(c.env.AUTH_SECRET, {
     id: user.id,
     username: user.username,
@@ -119,6 +142,10 @@ app.post('/api/auth/login', async (c) => {
     tokenVersion: user.token_version,
   });
   setSessionCookie(c, token);
+  const requestOrigin = c.req.header('Origin') ?? '';
+  const isCapacitorClient =
+    c.req.header('X-Beatchis-Client') === 'capacitor' ||
+    PROD_NATIVE_ORIGINS.has(requestOrigin);
 
   return c.json({
     authenticated: true,
@@ -128,11 +155,12 @@ app.post('/api/auth/login', async (c) => {
     displayName: user.display_name,
     role: user.role,
     subject: user.display_name,
-    token,
+    ...(isCapacitorClient ? { token } : {}),
   });
 });
 
-app.post('/api/auth/logout', (c) => {
+app.post('/api/auth/logout', async (c) => {
+  await revokeCurrentSession(c);
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
@@ -154,18 +182,31 @@ app.get('/api/snapshot', async (c) => {
 
 app.post('/api/sync', async (c) => {
   const userId = c.get('authUser').userId!;
-  const body = await c.req.json<{ mutations?: SyncMutation[] }>();
-  const mutations = Array.isArray(body.mutations) ? body.mutations : [];
-  const applied = await applySyncMutations(c.env.DB, userId, mutations);
+  let body: { mutations?: unknown } = {};
+  try {
+    body = await c.req.json<{ mutations?: unknown }>();
+  } catch {
+    return c.json({ error: 'Body JSON tidak valid.' }, 400);
+  }
+  const validated = validateSyncMutations(body.mutations ?? []);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+  const applied = await applySyncMutations(c.env.DB, userId, validated.mutations);
   return c.json({ ok: true, applied, serverTime: new Date().toISOString() });
 });
 
 app.put('/api/meta', async (c) => {
   const userId = c.get('authUser').userId!;
-  const body = await c.req.json<{
+  let body: {
     key?: 'activeVehicleId' | 'activeTrip' | 'settings';
     value?: unknown;
-  }>();
+  } = {};
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Body JSON tidak valid.' }, 400);
+  }
   if (
     body.key !== 'activeVehicleId' &&
     body.key !== 'activeTrip' &&
@@ -173,26 +214,26 @@ app.put('/api/meta', async (c) => {
   ) {
     return c.json({ error: 'Key meta tidak valid.' }, 400);
   }
+  if (!validateMetaValueSize(body.value)) {
+    return c.json({ error: 'Ukuran data meta melebihi batas aman.' }, 400);
+  }
   await upsertMetaValue(c.env.DB, userId, body.key, body.value ?? null);
   return c.json({ ok: true, serverTime: new Date().toISOString() });
 });
 
 app.post('/api/replace-all', async (c) => {
   const userId = c.get('authUser').userId!;
-  const body = await c.req.json<{
-    vehicles?: Vehicle[];
-    fuelLogs?: FuelLog[];
-    expenses?: ExpenseLog[];
-    trips?: TripRecord[];
-    reminders?: Reminder[];
-  }>();
-  await replaceAllDataInD1(c.env.DB, userId, {
-    vehicles: Array.isArray(body.vehicles) ? body.vehicles : [],
-    fuelLogs: Array.isArray(body.fuelLogs) ? body.fuelLogs : [],
-    expenses: Array.isArray(body.expenses) ? body.expenses : [],
-    trips: Array.isArray(body.trips) ? body.trips : [],
-    reminders: Array.isArray(body.reminders) ? body.reminders : [],
-  });
+  let body: unknown = null;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Body JSON tidak valid.' }, 400);
+  }
+  const validated = validateReplaceAllBody(body);
+  if (!validated.ok) {
+    return c.json({ error: validated.error }, 400);
+  }
+  await replaceAllDataInD1(c.env.DB, userId, validated.data);
   return c.json({ ok: true, serverTime: new Date().toISOString() });
 });
 

@@ -370,5 +370,30 @@ export function createSeedData(): {
     },
   ];
 
-  return { vehicles, fuelLogs, expenses, trips, reminders };
+  const suffix = Math.random().toString(36).slice(2, 7);
+  const mapVid = (vid: string) => `${vid}-${suffix}`;
+
+  return {
+    vehicles: vehicles.map((v) => ({ ...v, id: mapVid(v.id) })),
+    fuelLogs: fuelLogs.map((f) => ({
+      ...f,
+      id: `${f.id}-${suffix}`,
+      vehicleId: mapVid(f.vehicleId),
+    })),
+    expenses: expenses.map((e) => ({
+      ...e,
+      id: `${e.id}-${suffix}`,
+      vehicleId: mapVid(e.vehicleId),
+    })),
+    trips: trips.map((t) => ({
+      ...t,
+      id: `${t.id}-${suffix}`,
+      vehicleId: mapVid(t.vehicleId),
+    })),
+    reminders: reminders.map((r) => ({
+      ...r,
+      id: `${r.id}-${suffix}`,
+      vehicleId: mapVid(r.vehicleId),
+    })),
+  };
 }
