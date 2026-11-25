@@ -11,7 +11,7 @@ import {
   haversineKm,
 } from '../utils/calculations';
 import { formatCoordFallback, reverseGeocodeStreet } from '../utils/geocoding';
-import { addDismissedActiveTripId } from '../utils/db';
+import { addDismissedActiveTripId, getDB } from '../utils/db';
 import {
   checkLocationPermissionStatus,
   getCurrentPositionSample,
@@ -30,7 +30,7 @@ import {
   evaluateAndFilterPoint,
   type TrackingFilterState,
 } from '../tracking/filter';
-import { resolveRoadRouteAndDistance } from '../utils/roadRouting';
+import { resolveRoadRouteAndDistance, type RoadRouteResult } from '../utils/roadRouting';
 import {
   clearTripNotification,
   ensureTripNotificationPermission,
@@ -80,6 +80,14 @@ export function useGeoTrip({
   const lastNotifiedAtRef = useRef<number>(0);
   const lastNotifiedStatusRef = useRef<string | null>(null);
   const lastLiveMatchAtRef = useRef<number>(0);
+  const inFlightRoadPreviewRef = useRef<{
+    tripId: string;
+    promise: Promise<RoadRouteResult>;
+  } | null>(null);
+  const resolvedRoadPreviewRef = useRef<{
+    tripId: string;
+    result: RoadRouteResult;
+  } | null>(null);
   const gpsAccuracyRef = useRef<number | null>(null);
   gpsAccuracyRef.current = gpsAccuracy;
 
@@ -672,7 +680,28 @@ export function useGeoTrip({
   const previewRoadRoute = useCallback(async () => {
     const current = activeTripRef.current;
     if (!current) return null;
-    return resolveRoadRouteAndDistance(current.points, TRACKING_CONFIG.mapMatchTimeoutMs);
+    if (resolvedRoadPreviewRef.current?.tripId === current.id) {
+      return resolvedRoadPreviewRef.current.result;
+    }
+    if (inFlightRoadPreviewRef.current?.tripId === current.id) {
+      return inFlightRoadPreviewRef.current.promise;
+    }
+    const tripId = current.id;
+    const promise = resolveRoadRouteAndDistance(
+      current.points,
+      TRACKING_CONFIG.mapMatchTimeoutMs
+    )
+      .then((res) => {
+        resolvedRoadPreviewRef.current = { tripId, result: res };
+        return res;
+      })
+      .finally(() => {
+        if (inFlightRoadPreviewRef.current?.tripId === tripId) {
+          inFlightRoadPreviewRef.current = null;
+        }
+      });
+    inFlightRoadPreviewRef.current = { tripId, promise };
+    return promise;
   }, []);
 
   const stopAndSaveTrip = useCallback(
@@ -682,38 +711,54 @@ export function useGeoTrip({
       overrideDistanceKm?: number,
       preResolvedRoad?: { distanceKm: number; encodedPolyline: string; snappedToRoad: boolean } | null
     ) => {
-      if (!activeTrip) return;
-      await releaseWakeLock();
+      const current = activeTripRef.current ?? activeTrip;
+      if (!current) return;
+
+      // Stop GPS watcher & wake lock immediately without blocking local persistence
+      const activeWatch = watchHandleRef.current;
+      watchHandleRef.current = null;
+      if (activeWatch) {
+        void activeWatch.stop().catch(() => {});
+      }
+      void releaseWakeLock();
+
       const now = Date.now();
       const extraPause =
-        activeTrip.status === 'paused' && activeTrip.lastPauseStartedAt
-          ? now - activeTrip.lastPauseStartedAt
+        current.status === 'paused' && current.lastPauseStartedAt
+          ? now - current.lastPauseStartedAt
           : 0;
       const totalMs = Math.max(
         1000,
-        now - activeTrip.startedAt - activeTrip.pausedAccumulatedMs - extraPause
+        now - current.startedAt - current.pausedAccumulatedMs - extraPause
       );
       const durationSec = Math.round(totalMs / 1000);
 
-      // Snap GPS trace to real street network & compute road-network distance
-      const roadResult =
+      const cachedRoad =
         preResolvedRoad ??
-        (activeTrip.points.length >= 2
-          ? await resolveRoadRouteAndDistance(activeTrip.points, TRACKING_CONFIG.mapMatchTimeoutMs)
+        (resolvedRoadPreviewRef.current?.tripId === current.id
+          ? resolvedRoadPreviewRef.current.result
           : null);
+      const pendingRoadPromise =
+        !cachedRoad && current.points.length >= 2
+          ? inFlightRoadPreviewRef.current?.tripId === current.id
+            ? inFlightRoadPreviewRef.current.promise
+            : resolveRoadRouteAndDistance(current.points, TRACKING_CONFIG.mapMatchTimeoutMs)
+          : null;
 
-      const filteredFallbackDistKm = computeFilteredDistanceKm(activeTrip.points);
+      const filteredFallbackDistKm = computeFilteredDistanceKm(current.points);
       const roadOrChordDist =
-        roadResult && roadResult.snappedToRoad && roadResult.distanceKm > 0
-          ? roadResult.distanceKm
+        cachedRoad && cachedRoad.snappedToRoad && cachedRoad.distanceKm > 0
+          ? cachedRoad.distanceKm
           : filteredFallbackDistKm;
 
-      const distanceKm =
+      const hasManualDistance =
         typeof overrideDistanceKm === 'number' &&
         Number.isFinite(overrideDistanceKm) &&
-        overrideDistanceKm >= 0
-          ? Number(overrideDistanceKm.toFixed(2))
-          : Number(roadOrChordDist.toFixed(2));
+        overrideDistanceKm >= 0;
+
+      const distanceKm = hasManualDistance
+        ? Number(overrideDistanceKm.toFixed(2))
+        : Number(roadOrChordDist.toFixed(2));
       const avgSpeedKmh =
         durationSec > 0 ? Number(((distanceKm / durationSec) * 3600).toFixed(1)) : 0;
 
@@ -722,79 +767,133 @@ export function useGeoTrip({
       const estimatedFuelLiters = Number((distanceKm / effKmPerL).toFixed(2));
       const estimatedCost = Math.round(estimatedFuelLiters * pricePerL);
 
-      const first = activeTrip.points[0];
-      const last = activeTrip.points[activeTrip.points.length - 1];
+      const first = current.points[0];
+      const last = current.points[current.points.length - 1];
       const startLat = first?.lat ?? -6.2088;
       const startLng = first?.lng ?? 106.8456;
       const endLat = last?.lat ?? startLat;
       const endLng = last?.lng ?? startLng;
 
-      const [resolvedStartAddr, resolvedEndAddr] = await Promise.all([
-        activeTrip.startAddress
-          ? Promise.resolve(activeTrip.startAddress)
-          : first
-          ? reverseGeocodeStreet(startLat, startLng, 3000)
-          : Promise.resolve(formatCoordFallback(startLat, startLng)),
-        last
-          ? reverseGeocodeStreet(endLat, endLng, 3000)
-          : Promise.resolve(activeTrip.startAddress ?? formatCoordFallback(endLat, endLng)),
-      ]);
+      const initialStartAddr = current.startAddress || formatCoordFallback(startLat, startLng);
+      const initialEndAddr = last ? formatCoordFallback(endLat, endLng) : initialStartAddr;
 
-      const telemetry = buildTripTelemetry(activeTrip.points, activeTrip.startedAt, distanceKm);
-      const filteredPolyline = encodeGeoPoints(activeTrip.points);
-      const rawPolyline = encodeGeoPoints(activeTrip.rawPoints ?? activeTrip.points);
-      const snappedPolyline =
-        roadResult?.snappedToRoad && roadResult.encodedPolyline
-          ? roadResult.encodedPolyline
-          : undefined;
-      const finalEncodedPolyline = snappedPolyline || filteredPolyline;
+      const telemetry = buildTripTelemetry(current.points, current.startedAt, distanceKm);
+      const filteredPolyline = encodeGeoPoints(current.points);
+      const rawPolyline = encodeGeoPoints(current.rawPoints ?? current.points);
+      const initialSnappedPolyline =
+        cachedRoad?.snappedToRoad && cachedRoad.encodedPolyline
+          ? cachedRoad.encodedPolyline
+          : current.liveSnappedPolyline || undefined;
+      const finalEncodedPolyline = initialSnappedPolyline || filteredPolyline;
 
       const maxPts = TRACKING_CONFIG.maxTripStoredGeoPoints;
-      const storedRawPoints = (activeTrip.rawPoints ?? activeTrip.points).slice(-maxPts);
-      const storedFilteredPoints = activeTrip.points.slice(-maxPts);
+      const storedRawPoints = (current.rawPoints ?? current.points).slice(-maxPts);
+      const storedFilteredPoints = current.points.slice(-maxPts);
 
       const record: TripRecord = {
-        id: activeTrip.id,
-        vehicleId: activeTrip.vehicleId,
-        title: (overrideTitle ?? activeTrip.title).trim() || 'Perjalanan GPS',
-        category: activeTrip.category,
-        startedAt: new Date(activeTrip.startedAt).toISOString(),
+        id: current.id,
+        vehicleId: current.vehicleId,
+        title: (overrideTitle ?? current.title).trim() || 'Perjalanan GPS',
+        category: current.category,
+        startedAt: new Date(current.startedAt).toISOString(),
         endedAt: new Date(now).toISOString(),
         durationSec,
         distanceKm,
         avgSpeedKmh,
-        maxSpeedKmh: Number(activeTrip.maxSpeedKmh.toFixed(1)),
+        maxSpeedKmh: Number(current.maxSpeedKmh.toFixed(1)),
         estimatedFuelLiters,
         estimatedCost,
         encodedPolyline: finalEncodedPolyline,
         rawPolyline: rawPolyline || undefined,
         filteredPolyline: filteredPolyline || undefined,
-        snappedPolyline,
-        snappedToRoad: Boolean(roadResult?.snappedToRoad),
+        snappedPolyline: initialSnappedPolyline,
+        snappedToRoad: Boolean(
+          cachedRoad?.snappedToRoad || current.liveSnappedPolyline
+        ),
         rawPoints: storedRawPoints.length > 0 ? storedRawPoints : undefined,
         filteredPoints: storedFilteredPoints.length > 0 ? storedFilteredPoints : undefined,
-        filterStats: activeTrip.filterStats,
+        filterStats: current.filterStats,
         startLat,
         startLng,
         endLat,
         endLng,
-        startAddress: resolvedStartAddr,
-        endAddress: resolvedEndAddr,
+        startAddress: initialStartAddr,
+        endAddress: initialEndAddr,
         telemetry: telemetry.length >= 2 ? telemetry : undefined,
         notes: notes?.trim() || undefined,
         createdAt: new Date(now).toISOString(),
         updatedAt: new Date(now).toISOString(),
       };
 
-      dismissedTripIdsRef.current.add(activeTrip.id);
+      dismissedTripIdsRef.current.add(current.id);
       lastHydratedTripIdRef.current = null;
       filterStateRef.current = createInitialFilterState();
+      inFlightRoadPreviewRef.current = null;
+      resolvedRoadPreviewRef.current = null;
       setActiveTrip(null);
       lastNotifiedStatusRef.current = null;
       void clearTripNotification();
-      await addDismissedActiveTripId(activeTrip.id);
-      await onPersistActiveTrip(null);
+
+      // Persist finished trip FIRST so it is never lost even if activeTrip cleanup fails
+      await addDismissedActiveTripId(current.id);
       await onCompleteTrip(record);
+      await onPersistActiveTrip(null);
+
+      // Enrich snapped road route & street addresses in the background without blocking save
+      const needsStartGeocode = !current.startAddress && Boolean(first);
+      const needsEndGeocode = Boolean(last);
+      if (pendingRoadPromise || needsStartGeocode || needsEndGeocode) {
+        void Promise.all([
+          pendingRoadPromise ? pendingRoadPromise.catch(() => null) : Promise.resolve(null),
+          needsStartGeocode
+            ? reverseGeocodeStreet(startLat, startLng, 3000).catch(() => initialStartAddr)
+            : Promise.resolve(initialStartAddr),
+          needsEndGeocode
+            ? reverseGeocodeStreet(endLat, endLng, 3000).catch(() => initialEndAddr)
+            : Promise.resolve(initialEndAddr),
+        ]).then(async ([resolvedRoad, startAddr, endAddr]) => {
+          const nextSnapped =
+            resolvedRoad?.snappedToRoad && resolvedRoad.encodedPolyline
+              ? resolvedRoad.encodedPolyline
+              : record.snappedPolyline;
+          const nextDistanceKm =
+            !hasManualDistance && resolvedRoad?.snappedToRoad && resolvedRoad.distanceKm > 0
+              ? Number(resolvedRoad.distanceKm.toFixed(2))
+              : record.distanceKm;
+
+          const changed =
+            nextSnapped !== record.snappedPolyline ||
+            nextDistanceKm !== record.distanceKm ||
+            startAddr !== record.startAddress ||
+            endAddr !== record.endAddress;
+          if (!changed) return;
+
+          const nextAvgSpeed =
+            durationSec > 0 ? Number(((nextDistanceKm / durationSec) * 3600).toFixed(1)) : 0;
+          const nextFuelLiters = Number((nextDistanceKm / effKmPerL).toFixed(2));
+          const nextCost = Math.round(nextFuelLiters * pricePerL);
+
+          const latestStored = await (await getDB()).get('trips', record.id).catch(() => undefined);
+          if (!latestStored) return;
+
+          await onCompleteTrip({
+            ...latestStored,
+            distanceKm: hasManualDistance ? latestStored.distanceKm : nextDistanceKm,
+            avgSpeedKmh: hasManualDistance ? latestStored.avgSpeedKmh : nextAvgSpeed,
+            estimatedFuelLiters: hasManualDistance
+              ? latestStored.estimatedFuelLiters
+              : nextFuelLiters,
+            estimatedCost: hasManualDistance ? latestStored.estimatedCost : nextCost,
+            encodedPolyline: nextSnapped || latestStored.encodedPolyline,
+            snappedPolyline: nextSnapped,
+            snappedToRoad: Boolean(resolvedRoad?.snappedToRoad || latestStored.snappedToRoad),
+            startAddress: startAddr,
+            endAddress: endAddr,
+            updatedAt: new Date().toISOString(),
+          }).catch(() => {});
+        });
+      }
+
       return record;
     },
     [

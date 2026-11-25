@@ -196,6 +196,7 @@ export function TripTrackerView({
   const [saveDistance, setSaveDistance] = useState('');
   const [saveNotes, setSaveNotes] = useState('');
   const [savingTrip, setSavingTrip] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [snappingRoad, setSnappingRoad] = useState(false);
   const [resolvedRoad, setResolvedRoad] = useState<RoadRouteResult | null>(null);
   const distanceEditedRef = useRef(false);
@@ -408,6 +409,7 @@ export function TripTrackerView({
     setSaveTitle(activeTrip.title);
     setSaveDistance(activeTrip.distanceKm.toFixed(2));
     setSaveNotes('');
+    setSaveError(null);
     setResolvedRoad(null);
     distanceEditedRef.current = false;
     setSaveDialogOpen(true);
@@ -438,19 +440,29 @@ export function TripTrackerView({
 
   const handleConfirmSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (savingTrip) return;
     setSavingTrip(true);
+    setSaveError(null);
     try {
       const parsedDist = parseDecimalInput(saveDistance);
+      const manualOverride =
+        distanceEditedRef.current && Number.isFinite(parsedDist) && parsedDist >= 0
+          ? parsedDist
+          : undefined;
       const saved = await onStopAndSaveTrip(
         saveTitle,
         saveNotes,
-        Number.isFinite(parsedDist) && parsedDist >= 0 ? parsedDist : undefined,
+        manualOverride,
         resolvedRoad
       );
       setSaveDialogOpen(false);
       if (saved) {
         setDetailTripId(saved.id);
       }
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : 'Gagal menyimpan trip. Silakan coba lagi.'
+      );
     } finally {
       setSavingTrip(false);
     }
@@ -1395,7 +1407,10 @@ export function TripTrackerView({
       {/* Save Trip Confirmation & Distance Correction Sheet */}
       <IosSheetDialog
         open={saveDialogOpen}
-        onClose={() => setSaveDialogOpen(false)}
+        onClose={() => {
+          if (!savingTrip) setSaveDialogOpen(false);
+        }}
+        dismissible={!savingTrip}
         title="Simpan Trip GPS"
         rightAction={
           <button
@@ -1405,11 +1420,21 @@ export function TripTrackerView({
             className="text-[17px] font-semibold px-1 py-1 rounded-lg active:opacity-60 disabled:opacity-40"
             style={{ color: 'var(--ios-blue)' }}
           >
-            Simpan
+            {savingTrip ? 'Menyimpan...' : 'Simpan'}
           </button>
         }
       >
         <form id={saveFormId} onSubmit={handleConfirmSave} className="space-y-4">
+          {saveError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl text-[13px] font-medium"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-red)' }}
+            >
+              {saveError}
+            </div>
+          )}
+
           <div className="ios-card p-3.5 space-y-3">
             <div>
               <label htmlFor={`${saveFormId}-title`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
@@ -1454,7 +1479,7 @@ export function TripTrackerView({
                 className="ios-input tabular-nums"
               />
               <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
-                Otomatis mengikuti jalan raya di peta (OSRM). Anda tetap bisa mengedit angka km ini bila ingin mencocokkan persis dengan odometer.
+                Otomatis mengikuti jalan raya di peta (OSRM). Tidak perlu menunggu pencocokan selesai untuk menyimpan — rute &amp; alamat jalan tetap dilengkapi otomatis.
               </p>
             </div>
 
@@ -1472,6 +1497,18 @@ export function TripTrackerView({
               />
             </div>
           </div>
+
+          <button
+            type="submit"
+            disabled={savingTrip}
+            className="w-full py-3.5 rounded-2xl btn-success font-semibold text-[16px] flex items-center justify-center gap-2 shadow-sm active:scale-[0.99] transition-transform disabled:opacity-50"
+          >
+            {savingTrip ? 'Menyimpan Trip...' : 'Simpan Trip Sekarang'}
+          </button>
+
+          <p className="text-[11px] text-center" style={{ color: 'var(--ios-tertiary)' }}>
+            Menarik panel ini ke bawah menutup pratinjau tanpa menghapus trip yang sedang aktif.
+          </p>
         </form>
       </IosSheetDialog>
 

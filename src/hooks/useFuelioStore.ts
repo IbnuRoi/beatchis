@@ -699,12 +699,11 @@ export function useFuelioStore() {
         await saveActiveTrip(null);
         if (auth.authenticated && (typeof navigator === 'undefined' || navigator.onLine)) {
           lastLiveSyncAtRef.current = Date.now();
-          try {
-            await pushMetaValue('activeTrip', null);
-            await setPendingClearActiveTrip(false);
-          } catch {
-            // Keep pendingClearActiveTrip true so next online sync clears cloud activeTrip
-          }
+          void pushMetaValue('activeTrip', null)
+            .then(() => setPendingClearActiveTrip(false))
+            .catch(() => {
+              // Keep pendingClearActiveTrip true so next online sync clears cloud activeTrip
+            });
         }
         return;
       }

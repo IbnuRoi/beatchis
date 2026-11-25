@@ -7,6 +7,7 @@ interface IosSheetDialogProps {
   title: string;
   leftAction?: ReactNode;
   rightAction?: ReactNode;
+  dismissible?: boolean;
   children: ReactNode;
 }
 
@@ -51,12 +52,15 @@ export function IosSheetDialog({
   title,
   leftAction,
   rightAction,
+  dismissible = true,
   children,
 }: IosSheetDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const closingRef = useRef(false);
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   const titleId = useId();
 
   const clearInlineDragStyles = (dialog: HTMLDialogElement) => {
@@ -151,6 +155,7 @@ export function IosSheetDialog({
     if (!dialog) return;
     const onCancel = (e: Event) => {
       e.preventDefault();
+      if (!dismissibleRef.current) return;
       void closeAnimated(0);
     };
     dialog.addEventListener('cancel', onCancel);
@@ -177,7 +182,7 @@ export function IosSheetDialog({
       pressedOutside = isOutside(e);
     };
     const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) {
+      if (pressedOutside && isOutside(e) && dismissibleRef.current) {
         void closeAnimated(0);
       }
       pressedOutside = false;
@@ -235,8 +240,9 @@ export function IosSheetDialog({
     };
 
     const applyDragY = (dy: number) => {
-      // Slight upward rubber-band resistance if pulled slightly above 0 while dragging
-      const offset = dy >= 0 ? dy : dy * 0.18;
+      // Slight upward rubber-band resistance; if non-dismissible, limit downward pull cleanly
+      const rawOffset = dy >= 0 ? dy : dy * 0.18;
+      const offset = dismissibleRef.current ? rawOffset : Math.min(20, rawOffset * 0.18);
       state.dragY = Math.max(0, offset);
       dialog.style.transform = `translate3d(0, ${Math.max(0, offset).toFixed(1)}px, 0)`;
       const progress = Math.max(0, Math.min(1, 1 - state.dragY / 360));
@@ -289,7 +295,10 @@ export function IosSheetDialog({
 
       if (!wasDragging) return;
 
-      const shouldDismiss = !cancelled && (currentY > 105 || (currentY > 28 && velocityY > 0.55));
+      const shouldDismiss =
+        dismissibleRef.current &&
+        !cancelled &&
+        (currentY > 105 || (currentY > 28 && velocityY > 0.55));
       if (shouldDismiss) {
         dialog.removeAttribute('data-dragging');
         void closeAnimated(currentY);
