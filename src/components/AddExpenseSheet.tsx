@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { ExpenseCategory, ExpenseLog, Vehicle } from '../types/models';
+import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { IosSheetDialog } from './IosSheetDialog';
 import { ThemedDateTimeField } from './ThemedDateTimeField';
 
@@ -42,6 +43,7 @@ export function AddExpenseSheet({
   const [amount, setAmount] = useState('');
   const [odometer, setOdometer] = useState('');
   const [notes, setNotes] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -205,10 +207,7 @@ export function AddExpenseSheet({
         {editingExpense && onDelete && (
           <button
             type="button"
-            onClick={async () => {
-              await onDelete(editingExpense.id);
-              onClose();
-            }}
+            onClick={() => setConfirmDeleteOpen(true)}
             className="w-full py-3 rounded-xl font-semibold text-[15px] flex items-center justify-center gap-2 ios-card active:opacity-70"
             style={{ color: 'var(--ios-red)' }}
           >
@@ -217,6 +216,24 @@ export function AddExpenseSheet({
           </button>
         )}
       </form>
+
+      {editingExpense && onDelete && (
+        <ConfirmActionDialog
+          open={confirmDeleteOpen}
+          onClose={() => setConfirmDeleteOpen(false)}
+          title="Hapus Catatan Biaya?"
+          description={
+            <>
+              Catatan biaya <strong>{editingExpense.title}</strong> akan dihapus permanen.
+            </>
+          }
+          confirmLabel="Ya, Hapus Biaya"
+          onConfirm={async () => {
+            await onDelete(editingExpense.id);
+            onClose();
+          }}
+        />
+      )}
     </IosSheetDialog>
   );
 }

@@ -28,6 +28,7 @@ import {
 import { formatCoordFallback } from '../utils/geocoding';
 import { useEdgeSwipeBack } from '../utils/edgeSwipeBack';
 import type { TrackLayerMode } from '../utils/roadRouting';
+import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { IosSheetDialog } from './IosSheetDialog';
 import { TripDebugSheet } from './TripDebugSheet';
 import { TripMap } from './TripMap';
@@ -59,6 +60,7 @@ export function TripDetailView({
   const [mapExpanded, setMapExpanded] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [layerMode, setLayerMode] = useState<TrackLayerMode>(() =>
     trip.snappedToRoad === false && !trip.snappedPolyline ? 'filtered' : 'snapped'
@@ -219,10 +221,7 @@ export function TripDetailView({
           </button>
           <button
             type="button"
-            onClick={async () => {
-              await onDeleteTrip(trip.id);
-              onBack();
-            }}
+            onClick={() => setConfirmDeleteOpen(true)}
             aria-label="Hapus trip"
             className="w-8 h-8 rounded-full flex items-center justify-center active:opacity-70"
             style={{ color: 'var(--ios-red)' }}
@@ -595,6 +594,22 @@ export function TripDetailView({
         }
         snappedCoords={trip.snappedToRoad !== false ? snappedCoords : []}
         savedFilterStats={trip.filterStats}
+      />
+
+      <ConfirmActionDialog
+        open={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        title="Hapus Trip GPS?"
+        description={
+          <>
+            Trip <strong>{trip.title}</strong> ({formatNumber(trip.distanceKm, 2)} km) akan dihapus permanen dari perangkat dan Cloudflare D1.
+          </>
+        }
+        confirmLabel="Ya, Hapus Trip"
+        onConfirm={async () => {
+          await onDeleteTrip(trip.id);
+          onBack();
+        }}
       />
     </div>
   );

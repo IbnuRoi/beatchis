@@ -51,6 +51,7 @@ import {
 } from '../utils/locationProvider';
 import { TRACKING_CONFIG } from '../tracking/config';
 import type { RoadRouteResult, TrackLayerMode } from '../utils/roadRouting';
+import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import { IosSheetDialog } from '../components/IosSheetDialog';
 import { TripDebugSheet } from '../components/TripDebugSheet';
 import { TripDetailView } from '../components/TripDetailView';
@@ -1366,43 +1367,21 @@ export function TripTrackerView({
       )}
 
       {/* Confirm Discard Active Trip Dialog */}
-      <IosSheetDialog
+      <ConfirmActionDialog
         open={confirmDiscardOpen}
         onClose={() => setConfirmDiscardOpen(false)}
         title="Batalkan Trip Aktif?"
-      >
-        <div className="space-y-4">
-          <div className="ios-card p-3.5 space-y-1">
-            <p className="text-[15px] font-semibold">
-              Hapus rekaman perjalanan &ldquo;{activeTrip?.title}&rdquo;?
-            </p>
-            <p className="text-[13px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
-              Jarak ({formatNumber(activeTrip?.distanceKm ?? 0, 2)} km) dan titik rute GPS yang sudah terekam tidak akan disimpan.
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => setConfirmDiscardOpen(false)}
-              className="py-3 rounded-xl font-semibold text-[14px] active:opacity-75"
-              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-label)' }}
-            >
-              Lanjut Rekam
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmDiscardOpen(false);
-                void onDiscardTrip();
-              }}
-              className="py-3 rounded-xl font-semibold text-[14px] text-white active:opacity-80"
-              style={{ backgroundColor: 'var(--ios-red)' }}
-            >
-              Ya, Batalkan
-            </button>
-          </div>
-        </div>
-      </IosSheetDialog>
+        description={
+          <>
+            Hapus rekaman perjalanan <strong>{activeTrip?.title}</strong> ({formatNumber(activeTrip?.distanceKm ?? 0, 2)} km)? Titik rute GPS yang sudah terekam tidak akan disimpan.
+          </>
+        }
+        cancelLabel="Lanjut Rekam"
+        confirmLabel="Ya, Batalkan"
+        onConfirm={async () => {
+          await onDiscardTrip();
+        }}
+      />
 
       {/* Save Trip Confirmation & Distance Correction Sheet */}
       <IosSheetDialog

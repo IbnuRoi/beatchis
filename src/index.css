@@ -626,6 +626,71 @@ dialog[open]:not(.ios-sheet)::backdrop {
   }
 }
 
+dialog:is(.ios-calendar-dialog, .ios-confirm-dialog)[open] {
+  display: block;
+  opacity: 1;
+}
+
+:is(dialog.ios-confirm-dialog[open]):where(:not([data-closing])) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(1) translateY(0);
+
+    @starting-style {
+      transform: scale(0.92) translateY(10px);
+    }
+  }
+
+  &::backdrop {
+    background-color: rgba(9, 13, 22, 0.52);
+
+    @starting-style {
+      background-color: rgba(9, 13, 22, 0);
+    }
+  }
+}
+
+dialog.ios-confirm-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(340px, calc(100dvw - 32px));
+  max-width: 100%;
+  max-height: 85dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 22px;
+  border: 1px solid var(--nav-border);
+  background-color: var(--ios-card);
+  color: var(--ios-label);
+  box-shadow: var(--nav-shadow);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.92) translateY(10px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-duration: 0.1s;
+  }
+}
+
+dialog.ios-confirm-dialog[data-closing] {
+  opacity: 0;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transform: scale(0.94) translateY(8px);
+  }
+}
+
 /* Theme-matched Calendar & Time Modal Dialog */
 dialog.ios-calendar-dialog {
   margin: auto;

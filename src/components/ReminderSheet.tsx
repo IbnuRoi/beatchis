@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { Reminder, Vehicle } from '../types/models';
+import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { IosSheetDialog } from './IosSheetDialog';
 import { ThemedDateTimeField } from './ThemedDateTimeField';
 
@@ -29,6 +30,7 @@ export function ReminderSheet({
   const [intervalKm, setIntervalKm] = useState('5000');
   const [dueOdometer, setDueOdometer] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -182,10 +184,7 @@ export function ReminderSheet({
         {editingReminder && onDelete && (
           <button
             type="button"
-            onClick={async () => {
-              await onDelete(editingReminder.id);
-              onClose();
-            }}
+            onClick={() => setConfirmDeleteOpen(true)}
             className="w-full py-3 rounded-xl font-semibold text-[15px] flex items-center justify-center gap-2 ios-card active:opacity-70"
             style={{ color: 'var(--ios-red)' }}
           >
@@ -194,6 +193,24 @@ export function ReminderSheet({
           </button>
         )}
       </form>
+
+      {editingReminder && onDelete && (
+        <ConfirmActionDialog
+          open={confirmDeleteOpen}
+          onClose={() => setConfirmDeleteOpen(false)}
+          title="Hapus Pengingat Servis?"
+          description={
+            <>
+              Pengingat <strong>{editingReminder.title}</strong> akan dihapus permanen.
+            </>
+          }
+          confirmLabel="Ya, Hapus"
+          onConfirm={async () => {
+            await onDelete(editingReminder.id);
+            onClose();
+          }}
+        />
+      )}
     </IosSheetDialog>
   );
 }

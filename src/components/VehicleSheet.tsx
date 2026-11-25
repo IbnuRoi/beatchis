@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { Vehicle, VehicleType } from '../types/models';
 import { parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
+import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { IosSheetDialog } from './IosSheetDialog';
 
 interface VehicleSheetProps {
@@ -29,6 +30,7 @@ export function VehicleSheet({
   const [fuelType, setFuelType] = useState('Pertamax (RON 92)');
   const [tankCapacity, setTankCapacity] = useState('40');
   const [initialOdometer, setInitialOdometer] = useState('0');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const tankInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -229,10 +231,7 @@ export function VehicleSheet({
         {editingVehicle && canDelete && onDelete && (
           <button
             type="button"
-            onClick={async () => {
-              await onDelete(editingVehicle.id);
-              onClose();
-            }}
+            onClick={() => setConfirmDeleteOpen(true)}
             className="w-full py-3 rounded-xl font-semibold text-[15px] flex items-center justify-center gap-2 ios-card active:opacity-70"
             style={{ color: 'var(--ios-red)' }}
           >
@@ -241,6 +240,24 @@ export function VehicleSheet({
           </button>
         )}
       </form>
+
+      {editingVehicle && canDelete && onDelete && (
+        <ConfirmActionDialog
+          open={confirmDeleteOpen}
+          onClose={() => setConfirmDeleteOpen(false)}
+          title="Hapus Kendaraan?"
+          description={
+            <>
+              Menghapus <strong>{editingVehicle.name}</strong> juga akan menghapus seluruh log BBM, trip GPS, biaya, dan pengingat untuk kendaraan ini.
+            </>
+          }
+          confirmLabel="Ya, Hapus Unit"
+          onConfirm={async () => {
+            await onDelete(editingVehicle.id);
+            onClose();
+          }}
+        />
+      )}
     </IosSheetDialog>
   );
 }

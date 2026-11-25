@@ -30,6 +30,7 @@ import {
 } from '../utils/apiSync';
 import { formatDateShort, formatNumber } from '../utils/calculations';
 import { useEdgeSwipeBack } from '../utils/edgeSwipeBack';
+import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import { IosSheetDialog } from '../components/IosSheetDialog';
 
 interface AdminUsersViewProps {
@@ -77,6 +78,13 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
   const [runningCleanup, setRunningCleanup] = useState(false);
   const [confirmWipeMine, setConfirmWipeMine] = useState(false);
   const [wipingMine, setWipingMine] = useState(false);
+  const [confirmAdminAction, setConfirmAdminAction] = useState<
+    | { kind: 'deleteUser'; user: AdminUserSummary }
+    | { kind: 'blockUser'; user: AdminUserSummary }
+    | { kind: 'revokeSessions'; user: AdminUserSummary }
+    | { kind: 'runRetention' }
+    | null
+  >(null);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -472,7 +480,13 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
                   <>
                     <button
                       type="button"
-                      onClick={() => void handleToggleActive(u)}
+                      onClick={() => {
+                        if (u.isActive) {
+                          setConfirmAdminAction({ kind: 'blockUser', user: u });
+                        } else {
+                          void handleToggleActive(u);
+                        }
+                      }}
                       className="px-2.5 py-1 rounded-lg text-[12px] font-medium flex items-center gap-1"
                       style={{
                         backgroundColor: 'var(--ios-fill)',
@@ -485,7 +499,7 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
 
                     <button
                       type="button"
-                      onClick={() => void handleRevokeSessions(u)}
+                      onClick={() => setConfirmAdminAction({ kind: 'revokeSessions', user: u })}
                       className="px-2.5 py-1 rounded-lg text-[12px] font-medium flex items-center gap-1"
                       style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-secondary)' }}
                     >
@@ -494,7 +508,7 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
 
                     <button
                       type="button"
-                      onClick={() => void handleDeleteUser(u)}
+                      onClick={() => setConfirmAdminAction({ kind: 'deleteUser', user: u })}
                       className="px-2.5 py-1 rounded-lg text-[12px] font-medium flex items-center gap-1 ml-auto"
                       style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-red)' }}
                     >
@@ -635,7 +649,7 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
 
               <button
                 type="button"
-                onClick={() => void handleRunCleanup()}
+                onClick={() => setConfirmAdminAction({ kind: 'runRetention' })}
                 disabled={runningCleanup}
                 className="py-2.5 rounded-xl text-[13px] font-semibold"
                 style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
@@ -793,6 +807,59 @@ export function AdminUsersView({ onBack, onWipeMyLogs }: AdminUsersViewProps) {
           </div>
         </form>
       </IosSheetDialog>
+
+      <ConfirmActionDialog
+        open={confirmAdminAction !== null}
+        onClose={() => setConfirmAdminAction(null)}
+        title={
+          confirmAdminAction?.kind === 'deleteUser'
+            ? 'Hapus Akun User?'
+            : confirmAdminAction?.kind === 'blockUser'
+            ? 'Blokir Akun User?'
+            : confirmAdminAction?.kind === 'revokeSessions'
+            ? 'Paksa Logout User?'
+            : 'Jalankan Pembersihan Retensi?'
+        }
+        description={
+          confirmAdminAction?.kind === 'deleteUser' ? (
+            <>
+              Akun <strong>{confirmAdminAction.user.displayName}</strong> (@{confirmAdminAction.user.username}) beserta seluruh kendaraan, BBM, biaya, dan trip miliknya akan dihapus permanen.
+            </>
+          ) : confirmAdminAction?.kind === 'blockUser' ? (
+            <>
+              Akun <strong>{confirmAdminAction.user.displayName}</strong> (@{confirmAdminAction.user.username}) akan dinonaktifkan dan seluruh sesi aktifnya dicabut.
+            </>
+          ) : confirmAdminAction?.kind === 'revokeSessions' ? (
+            <>
+              Semua perangkat yang sedang login sebagai <strong>{confirmAdminAction.user.displayName}</strong> akan langsung keluar.
+            </>
+          ) : (
+            'Log trip, BBM, biaya, dan pengingat selesai yang melewati batas usia retensi akan dibersihkan sekarang.'
+          )
+        }
+        confirmLabel={
+          confirmAdminAction?.kind === 'deleteUser'
+            ? 'Ya, Hapus Akun'
+            : confirmAdminAction?.kind === 'blockUser'
+            ? 'Ya, Blokir'
+            : confirmAdminAction?.kind === 'revokeSessions'
+            ? 'Ya, Logout'
+            : 'Ya, Bersihkan'
+        }
+        tone={confirmAdminAction?.kind === 'deleteUser' ? 'danger' : 'warning'}
+        onConfirm={async () => {
+          if (!confirmAdminAction) return;
+          if (confirmAdminAction.kind === 'deleteUser') {
+            await handleDeleteUser(confirmAdminAction.user);
+          } else if (confirmAdminAction.kind === 'blockUser') {
+            await handleToggleActive(confirmAdminAction.user);
+          } else if (confirmAdminAction.kind === 'revokeSessions') {
+            await handleRevokeSessions(confirmAdminAction.user);
+          } else if (confirmAdminAction.kind === 'runRetention') {
+            await handleRunCleanup();
+          }
+        }}
+      />
     </div>
   );
 }

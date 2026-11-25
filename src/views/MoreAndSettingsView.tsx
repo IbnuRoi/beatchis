@@ -22,6 +22,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { AdminUsersView } from './AdminUsersView';
+import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import type { ThemePreference } from '../hooks/useTheme';
 import { getFuelPrice } from '../utils/fuelPrices';
 import type {
@@ -121,6 +122,22 @@ export function MoreAndSettingsView({
 }: MoreAndSettingsViewProps) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [adminViewOpen, setAdminViewOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<
+    | { kind: 'wipeAll' }
+    | { kind: 'sampleData' }
+    | { kind: 'logout' }
+    | {
+        kind: 'importBackup';
+        data: {
+          vehicles: Vehicle[];
+          fuelLogs: FuelLog[];
+          expenses: ExpenseLog[];
+          trips: TripRecord[];
+          reminders: Reminder[];
+        };
+      }
+    | null
+  >(null);
 
   const handleDownloadCSV = () => {
     const csv = exportLogsToCSV(vehicles, allFuelLogs, allExpenses, allTrips);
@@ -192,10 +209,15 @@ export function MoreAndSettingsView({
         expenses: parsed.expenses ?? [],
         trips: parsed.trips ?? [],
         reminders: parsed.reminders ?? [],
-      }));
+      })) as {
+        vehicles: Vehicle[];
+        fuelLogs: FuelLog[];
+        expenses: ExpenseLog[];
+        trips: TripRecord[];
+        reminders: Reminder[];
+      };
 
-      await onImportJson(safeJsonClone);
-      setStatusMsg('Data backup berhasil dipulihkan.');
+      setConfirmState({ kind: 'importBackup', data: safeJsonClone });
     } catch {
       setStatusMsg('Gagal membaca file backup JSON.');
     } finally {
@@ -610,7 +632,7 @@ export function MoreAndSettingsView({
               </span>
               <button
                 type="button"
-                onClick={() => void onLogout()}
+                onClick={() => setConfirmState({ kind: 'logout' })}
                 className="text-[13px] font-semibold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
                 style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-red)' }}
               >
@@ -659,10 +681,7 @@ export function MoreAndSettingsView({
 
           <button
             type="button"
-            onClick={async () => {
-              await onLoadSampleData();
-              setStatusMsg('Data contoh Beatchis berhasil dimuat ulang.');
-            }}
+            onClick={() => setConfirmState({ kind: 'sampleData' })}
             className="w-full p-3.5 flex items-center gap-3 text-left active:opacity-70"
           >
             <RefreshCw size={18} style={{ color: 'var(--ios-orange)' }} />
@@ -671,10 +690,7 @@ export function MoreAndSettingsView({
 
           <button
             type="button"
-            onClick={async () => {
-              await onWipeAllData();
-              setStatusMsg('Semua data lokal dihapus.');
-            }}
+            onClick={() => setConfirmState({ kind: 'wipeAll' })}
             className="w-full p-3.5 flex items-center gap-3 text-left active:opacity-70"
             style={{ color: 'var(--ios-red)' }}
           >
@@ -700,6 +716,66 @@ export function MoreAndSettingsView({
           </li>
         </ol>
       </section>
+
+      <ConfirmActionDialog
+        open={confirmState !== null}
+        onClose={() => setConfirmState(null)}
+        title={
+          confirmState?.kind === 'wipeAll'
+            ? 'Hapus Semua Data?'
+            : confirmState?.kind === 'sampleData'
+            ? 'Reset ke Data Contoh?'
+            : confirmState?.kind === 'importBackup'
+            ? 'Pulihkan Backup JSON?'
+            : 'Kunci / Keluar Aplikasi?'
+        }
+        description={
+          confirmState?.kind === 'wipeAll' ? (
+            'Seluruh kendaraan, log BBM, trip GPS, biaya, dan pengingat akan dihapus permanen dari perangkat dan Cloudflare D1.'
+          ) : confirmState?.kind === 'sampleData' ? (
+            'Seluruh data Anda saat ini akan diganti dengan data contoh Beatchis.'
+          ) : confirmState?.kind === 'importBackup' ? (
+            <>
+              Data saat ini akan diganti dengan isi backup (
+              <strong>{confirmState.data.vehicles.length}</strong> kendaraan,{' '}
+              <strong>{confirmState.data.fuelLogs.length}</strong> BBM,{' '}
+              <strong>{confirmState.data.trips.length}</strong> trip,{' '}
+              <strong>{confirmState.data.expenses.length}</strong> biaya).
+            </>
+          ) : (
+            'Anda akan keluar dari sesi saat ini. Untuk masuk kembali nanti diperlukan koneksi internet.'
+          )
+        }
+        confirmLabel={
+          confirmState?.kind === 'wipeAll'
+            ? 'Ya, Hapus Semua'
+            : confirmState?.kind === 'sampleData'
+            ? 'Ya, Reset Data'
+            : confirmState?.kind === 'importBackup'
+            ? 'Ya, Pulihkan'
+            : 'Ya, Keluar'
+        }
+        tone={
+          confirmState?.kind === 'sampleData' || confirmState?.kind === 'importBackup'
+            ? 'warning'
+            : 'danger'
+        }
+        onConfirm={async () => {
+          if (!confirmState) return;
+          if (confirmState.kind === 'wipeAll') {
+            await onWipeAllData();
+            setStatusMsg('Semua data berhasil dihapus.');
+          } else if (confirmState.kind === 'sampleData') {
+            await onLoadSampleData();
+            setStatusMsg('Data contoh Beatchis berhasil dimuat ulang.');
+          } else if (confirmState.kind === 'importBackup') {
+            await onImportJson(confirmState.data);
+            setStatusMsg('Data backup berhasil dipulihkan.');
+          } else if (confirmState.kind === 'logout') {
+            await onLogout();
+          }
+        }}
+      />
     </div>
   );
 }
