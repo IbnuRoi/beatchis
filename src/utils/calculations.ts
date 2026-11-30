@@ -7,6 +7,7 @@ import type {
   TripRecord,
   TripTelemetryPoint,
   Vehicle,
+  VehicleType,
 } from '../types/models';
 
 export interface ComputedFuelLog extends FuelLog {
@@ -376,6 +377,50 @@ export function computeVehicleStats(
     fillUpCount: computed.length,
     tripCount: trips.length,
     totalTripDistanceKm,
+  };
+}
+
+export function getDefaultKmPerLiter(vehicleType?: VehicleType): number {
+  return vehicleType === 'motorcycle' ? 45 : 12;
+}
+
+export function estimateTripFuelAndCost(params: {
+  distanceKm: number;
+  avgKmPerLiter: number | null;
+  lastPricePerLiter: number | null;
+  vehicleType?: VehicleType;
+}): {
+  estimatedFuelLiters: number;
+  estimatedCost: number;
+  kmPerLiterUsed: number;
+  pricePerLiterUsed: number;
+  isFallbackEfficiency: boolean;
+} {
+  const safeDist =
+    typeof params.distanceKm === 'number' && Number.isFinite(params.distanceKm) && params.distanceKm > 0
+      ? params.distanceKm
+      : 0;
+  const hasMeasuredEff =
+    typeof params.avgKmPerLiter === 'number' &&
+    Number.isFinite(params.avgKmPerLiter) &&
+    params.avgKmPerLiter > 0;
+  const kmPerLiterUsed = hasMeasuredEff
+    ? params.avgKmPerLiter!
+    : getDefaultKmPerLiter(params.vehicleType);
+  const pricePerLiterUsed =
+    typeof params.lastPricePerLiter === 'number' &&
+    Number.isFinite(params.lastPricePerLiter) &&
+    params.lastPricePerLiter > 0
+      ? params.lastPricePerLiter
+      : 12950;
+  const rawLiters = safeDist / kmPerLiterUsed;
+
+  return {
+    estimatedFuelLiters: Number(rawLiters.toFixed(2)),
+    estimatedCost: Math.round(rawLiters * pricePerLiterUsed),
+    kmPerLiterUsed,
+    pricePerLiterUsed,
+    isFallbackEfficiency: !hasMeasuredEff,
   };
 }
 

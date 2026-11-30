@@ -4,10 +4,12 @@ import type {
   GeoPoint,
   TripCategory,
   TripRecord,
+  VehicleType,
 } from '../types/models';
 import {
   buildTripTelemetry,
   encodeGeoPoints,
+  estimateTripFuelAndCost,
   haversineKm,
 } from '../utils/calculations';
 import { formatCoordFallback, reverseGeocodeStreet } from '../utils/geocoding';
@@ -42,6 +44,7 @@ export type TripScreenMode = 'allow-off' | 'oled-pocket' | 'keep-awake';
 
 interface UseGeoTripOptions {
   activeVehicleId: string | null;
+  vehicleType?: VehicleType;
   avgKmPerLiter: number | null;
   lastPricePerLiter: number | null;
   initialActiveTrip: ActiveTripState | null;
@@ -53,6 +56,7 @@ interface UseGeoTripOptions {
 
 export function useGeoTrip({
   activeVehicleId,
+  vehicleType,
   avgKmPerLiter,
   lastPricePerLiter,
   initialActiveTrip,
@@ -120,6 +124,8 @@ export function useGeoTrip({
   avgKmPerLiterRef.current = avgKmPerLiter;
   const lastPricePerLiterRef = useRef(lastPricePerLiter);
   lastPricePerLiterRef.current = lastPricePerLiter;
+  const vehicleTypeRef = useRef(vehicleType);
+  vehicleTypeRef.current = vehicleType;
   const activeTripRef = useRef<ActiveTripState | null>(activeTrip);
   activeTripRef.current = activeTrip;
 
@@ -129,13 +135,12 @@ export function useGeoTrip({
     const currentElapsed = Math.floor(
       Math.max(0, now - trip.startedAt - trip.pausedAccumulatedMs) / 1000
     );
-    const eff =
-      avgKmPerLiterRef.current && avgKmPerLiterRef.current > 0 ? avgKmPerLiterRef.current : 12;
-    const price =
-      lastPricePerLiterRef.current && lastPricePerLiterRef.current > 0
-        ? lastPricePerLiterRef.current
-        : 12950;
-    const liters = trip.distanceKm / eff;
+    const { estimatedFuelLiters: liters, estimatedCost } = estimateTripFuelAndCost({
+      distanceKm: trip.distanceKm,
+      avgKmPerLiter: avgKmPerLiterRef.current,
+      lastPricePerLiter: lastPricePerLiterRef.current,
+      vehicleType: vehicleTypeRef.current,
+    });
 
     lastNotifiedAtRef.current = Date.now();
     lastNotifiedStatusRef.current = trip.status;
@@ -144,7 +149,7 @@ export function useGeoTrip({
       trip,
       elapsedSec: currentElapsed,
       estFuelLiters: liters,
-      estCost: liters * price,
+      estCost: estimatedCost,
       silentUpdate,
     });
   }, []);
@@ -762,10 +767,12 @@ export function useGeoTrip({
       const avgSpeedKmh =
         durationSec > 0 ? Number(((distanceKm / durationSec) * 3600).toFixed(1)) : 0;
 
-      const effKmPerL = avgKmPerLiter && avgKmPerLiter > 0 ? avgKmPerLiter : 12;
-      const pricePerL = lastPricePerLiter && lastPricePerLiter > 0 ? lastPricePerLiter : 12950;
-      const estimatedFuelLiters = Number((distanceKm / effKmPerL).toFixed(2));
-      const estimatedCost = Math.round(estimatedFuelLiters * pricePerL);
+      const { estimatedFuelLiters, estimatedCost } = estimateTripFuelAndCost({
+        distanceKm,
+        avgKmPerLiter,
+        lastPricePerLiter,
+        vehicleType,
+      });
 
       const first = current.points[0];
       const last = current.points[current.points.length - 1];
@@ -870,8 +877,15 @@ export function useGeoTrip({
 
           const nextAvgSpeed =
             durationSec > 0 ? Number(((nextDistanceKm / durationSec) * 3600).toFixed(1)) : 0;
-          const nextFuelLiters = Number((nextDistanceKm / effKmPerL).toFixed(2));
-          const nextCost = Math.round(nextFuelLiters * pricePerL);
+          const {
+            estimatedFuelLiters: nextFuelLiters,
+            estimatedCost: nextCost,
+          } = estimateTripFuelAndCost({
+            distanceKm: nextDistanceKm,
+            avgKmPerLiter,
+            lastPricePerLiter,
+            vehicleType,
+          });
 
           const latestStored = await (await getDB()).get('trips', record.id).catch(() => undefined);
           if (!latestStored) return;
@@ -900,6 +914,7 @@ export function useGeoTrip({
       activeTrip,
       avgKmPerLiter,
       lastPricePerLiter,
+      vehicleType,
       onCompleteTrip,
       onPersistActiveTrip,
       releaseWakeLock,
@@ -964,11 +979,16 @@ export function useGeoTrip({
     });
   }, [onPersistActiveTrip]);
 
-  const estFuelLiters = activeTrip
-    ? activeTrip.distanceKm / (avgKmPerLiter && avgKmPerLiter > 0 ? avgKmPerLiter : 12)
-    : 0;
-  const estCost =
-    estFuelLiters * (lastPricePerLiter && lastPricePerLiter > 0 ? lastPricePerLiter : 12950);
+  const liveFuelEstimate = activeTrip
+    ? estimateTripFuelAndCost({
+        distanceKm: activeTrip.distanceKm,
+        avgKmPerLiter,
+        lastPricePerLiter,
+        vehicleType,
+      })
+    : { estimatedFuelLiters: 0, estimatedCost: 0 };
+  const estFuelLiters = liveFuelEstimate.estimatedFuelLiters;
+  const estCost = liveFuelEstimate.estimatedCost;
 
   const pauseTripRef = useRef(pauseTrip);
   pauseTripRef.current = pauseTrip;

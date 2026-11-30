@@ -26,6 +26,7 @@ import type {
   FuelLog,
   TripCategory,
   TripRecord,
+  VehicleType,
 } from '../types/models';
 import {
   decodePolyline,
@@ -71,6 +72,7 @@ interface TripTrackerViewProps {
   fuelStations: FuelLog[];
   avgKmPerLiter: number | null;
   lastPricePerLiter: number | null;
+  vehicleType?: VehicleType;
   onChangeScreenMode: (mode: TripScreenMode) => Promise<void>;
   onRefreshPermissionStatus: () => Promise<LocationPermissionReport>;
   onOpenLocationSettings: () => Promise<boolean>;
@@ -138,6 +140,7 @@ export function TripTrackerView({
   fuelStations,
   avgKmPerLiter,
   lastPricePerLiter,
+  vehicleType,
   onChangeScreenMode,
   onRefreshPermissionStatus,
   onOpenLocationSettings,
@@ -510,6 +513,7 @@ export function TripTrackerView({
         fuelStations={fuelStations}
         avgKmPerLiter={avgKmPerLiter}
         lastPricePerLiter={lastPricePerLiter}
+        vehicleType={vehicleType}
         onBack={() => setDetailTripId(null)}
         onUpdateTrip={onUpdateTrip}
         onDeleteTrip={onDeleteTrip}

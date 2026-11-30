@@ -283,6 +283,7 @@ export function App() {
 
   const geoTrip = useGeoTrip({
     activeVehicleId: store.activeVehicle?.id ?? null,
+    vehicleType: store.activeVehicle?.type,
     avgKmPerLiter: store.stats.avgKmPerLiter,
     lastPricePerLiter: effectivePricePerLiter,
     initialActiveTrip: store.initialActiveTrip,
@@ -438,6 +439,7 @@ export function App() {
             fuelStations={store.vehicleFuelLogs}
             avgKmPerLiter={store.stats.avgKmPerLiter}
             lastPricePerLiter={effectivePricePerLiter}
+            vehicleType={store.activeVehicle?.type}
             onChangeScreenMode={geoTrip.setScreenMode}
             onRefreshPermissionStatus={geoTrip.refreshPermissionStatus}
             onOpenLocationSettings={geoTrip.openAppLocationSettings}

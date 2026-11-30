@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:worker": "wrangler dev",
     "build": "tsc -b && tsc -p tsconfig.worker.json && vite build",
-    "test": "node --test src/tracking/filter.test.ts src/tracking/mapMatching.test.ts src/tracking/persistence.test.ts src/tracking/exportTrack.test.ts worker/validation.test.ts",
+    "test": "node --test src/tracking/filter.test.ts src/tracking/mapMatching.test.ts src/tracking/persistence.test.ts src/tracking/exportTrack.test.ts src/utils/calculations.test.ts worker/validation.test.ts",
     "preview": "vite preview",
     "db:migrate:local": "wrangler d1 migrations apply beatchis-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply beatchis-db --remote",

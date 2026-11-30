@@ -13,10 +13,11 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import type { FuelLog, TripCategory, TripRecord } from '../types/models';
+import type { FuelLog, TripCategory, TripRecord, VehicleType } from '../types/models';
 import {
   buildColoredRouteSegments,
   decodePolyline,
+  estimateTripFuelAndCost,
   formatDateShort,
   formatDurationHuman,
   formatIDR,
@@ -39,6 +40,7 @@ interface TripDetailViewProps {
   fuelStations: FuelLog[];
   avgKmPerLiter: number | null;
   lastPricePerLiter: number | null;
+  vehicleType?: VehicleType;
   onBack: () => void;
   onUpdateTrip: (trip: TripRecord) => Promise<void>;
   onDeleteTrip: (id: string) => Promise<void>;
@@ -51,6 +53,7 @@ export function TripDetailView({
   fuelStations,
   avgKmPerLiter,
   lastPricePerLiter,
+  vehicleType,
   onBack,
   onUpdateTrip,
   onDeleteTrip,
@@ -133,10 +136,12 @@ export function TripDetailView({
         Number.isFinite(parsedDist) && parsedDist >= 0
           ? Number(parsedDist.toFixed(2))
           : trip.distanceKm;
-      const eff = avgKmPerLiter && avgKmPerLiter > 0 ? avgKmPerLiter : 12;
-      const price = lastPricePerLiter && lastPricePerLiter > 0 ? lastPricePerLiter : 12950;
-      const estimatedFuelLiters = Number((dist / eff).toFixed(2));
-      const estimatedCost = Math.round(estimatedFuelLiters * price);
+      const { estimatedFuelLiters, estimatedCost } = estimateTripFuelAndCost({
+        distanceKm: dist,
+        avgKmPerLiter,
+        lastPricePerLiter,
+        vehicleType,
+      });
       const avgSpeedKmh =
         trip.durationSec > 0
           ? Number(((dist / trip.durationSec) * 3600).toFixed(1))
