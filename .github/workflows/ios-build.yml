@@ -10,10 +10,24 @@ on:
         description: "URL Cloudflare Workers Anda"
         required: false
         default: "https://beatchis.beatchis.workers.dev"
+      runner:
+        description: "Runner macOS (pilih pool lain jika antre)"
+        type: choice
+        required: false
+        default: "macos-15"
+        options:
+          - macos-15
+          - macos-latest
+          - macos-15-intel
+
+concurrency:
+  group: build-ios
+  cancel-in-progress: true
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -21,6 +35,17 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - name: Cache iOS native packages (SPM & CocoaPods)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods/repos
+          key: ios-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ios-native-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install dependencies
         run: npm ci
