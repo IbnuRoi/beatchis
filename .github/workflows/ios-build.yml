@@ -4,6 +4,15 @@ permissions:
   contents: read
 
 on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'worker/**'
+      - 'migrations/**'
+      - 'wrangler.jsonc'
+      - '.github/workflows/deploy-pwa.yml'
   workflow_dispatch:
     inputs:
       api_base_url:
