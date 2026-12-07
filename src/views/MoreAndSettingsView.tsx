@@ -39,6 +39,7 @@ import {
   exportLogsToCSV,
   formatDateShort,
   formatIDR,
+  sortRemindersByNearest,
 } from '../utils/calculations';
 
 interface MoreAndSettingsViewProps {
@@ -417,9 +418,9 @@ export function MoreAndSettingsView({
               Belum ada pengingat servis.
             </div>
           ) : (
-            reminders.map((rem) => {
+            sortRemindersByNearest(reminders, currentOdometer).map((rem) => {
               const remainKm =
-                rem.type === 'odometer' && rem.dueOdometer
+                rem.type === 'odometer' && typeof rem.dueOdometer === 'number'
                   ? rem.dueOdometer - currentOdometer
                   : null;
               return (

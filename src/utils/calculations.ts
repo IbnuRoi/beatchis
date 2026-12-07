@@ -4,6 +4,7 @@ import type {
   ExpenseLog,
   FuelLog,
   GeoPoint,
+  Reminder,
   TripRecord,
   TripTelemetryPoint,
   Vehicle,
@@ -382,6 +383,81 @@ export function computeVehicleStats(
 
 export function getDefaultKmPerLiter(vehicleType?: VehicleType): number {
   return vehicleType === 'motorcycle' ? 45 : 12;
+}
+
+const EQUIVALENT_KM_PER_DAY = 35;
+
+export function getReminderBaseOdometer(
+  editingReminder: Reminder | null | undefined,
+  currentOdometer: number
+): number {
+  if (
+    editingReminder &&
+    typeof editingReminder.lastCompletedOdometer === 'number' &&
+    Number.isFinite(editingReminder.lastCompletedOdometer) &&
+    editingReminder.lastCompletedOdometer >= 0
+  ) {
+    return Math.round(editingReminder.lastCompletedOdometer);
+  }
+  if (
+    editingReminder &&
+    typeof editingReminder.dueOdometer === 'number' &&
+    typeof editingReminder.intervalKm === 'number' &&
+    Number.isFinite(editingReminder.dueOdometer) &&
+    Number.isFinite(editingReminder.intervalKm)
+  ) {
+    return Math.max(0, Math.round(editingReminder.dueOdometer - editingReminder.intervalKm));
+  }
+  return Math.max(0, Math.round(currentOdometer));
+}
+
+export function computeReminderDueOdometer(
+  baseOdometer: number,
+  intervalKm: number
+): number | null {
+  if (!Number.isFinite(baseOdometer) || !Number.isFinite(intervalKm) || intervalKm <= 0) {
+    return null;
+  }
+  return Math.max(0, Math.round(baseOdometer + intervalKm));
+}
+
+export function getReminderUrgencyScoreKm(
+  rem: Reminder,
+  currentOdometer: number,
+  nowMs: number = Date.now()
+): number {
+  const candidates: number[] = [];
+  if (
+    (rem.type === 'odometer' || rem.type === 'both') &&
+    typeof rem.dueOdometer === 'number' &&
+    Number.isFinite(rem.dueOdometer)
+  ) {
+    candidates.push(rem.dueOdometer - currentOdometer);
+  }
+  if ((rem.type === 'date' || rem.type === 'both') && rem.dueDate) {
+    const dueMs = new Date(rem.dueDate).getTime();
+    if (Number.isFinite(dueMs)) {
+      const daysLeft = (dueMs - nowMs) / 86400_000;
+      candidates.push(daysLeft * EQUIVALENT_KM_PER_DAY);
+    }
+  }
+  return candidates.length > 0 ? Math.min(...candidates) : Number.POSITIVE_INFINITY;
+}
+
+export function sortRemindersByNearest(
+  reminders: Reminder[],
+  currentOdometer: number,
+  nowMs: number = Date.now()
+): Reminder[] {
+  return [...reminders].sort((a, b) => {
+    if (a.isCompleted !== b.isCompleted) {
+      return a.isCompleted ? 1 : -1;
+    }
+    const scoreA = getReminderUrgencyScoreKm(a, currentOdometer, nowMs);
+    const scoreB = getReminderUrgencyScoreKm(b, currentOdometer, nowMs);
+    if (scoreA !== scoreB) return scoreA - scoreB;
+    return a.title.localeCompare(b.title, 'id');
+  });
 }
 
 export function estimateTripFuelAndCost(params: {

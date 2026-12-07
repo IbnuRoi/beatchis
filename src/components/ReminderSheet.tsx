@@ -1,6 +1,10 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import type { Reminder, Vehicle } from '../types/models';
+import {
+  computeReminderDueOdometer,
+  getReminderBaseOdometer,
+} from '../utils/calculations';
 import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { IosSheetDialog } from './IosSheetDialog';
 import { ThemedDateTimeField } from './ThemedDateTimeField';
@@ -27,33 +31,32 @@ export function ReminderSheet({
   const formId = useId();
   const [title, setTitle] = useState('');
   const [type, setType] = useState<'odometer' | 'date'>('odometer');
-  const [intervalKm, setIntervalKm] = useState('5000');
-  const [dueOdometer, setDueOdometer] = useState('');
+  const [intervalKm, setIntervalKm] = useState('2000');
   const [dueDate, setDueDate] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const baseOdometer = getReminderBaseOdometer(editingReminder, currentOdometer);
+  const parsedIntervalKm = Number(intervalKm);
+  const computedDueOdometer = computeReminderDueOdometer(baseOdometer, parsedIntervalKm);
 
   useEffect(() => {
     if (!open) return;
     if (editingReminder) {
       setTitle(editingReminder.title);
       setType(editingReminder.type === 'date' ? 'date' : 'odometer');
-      setIntervalKm(String(editingReminder.intervalKm ?? 5000));
-      setDueOdometer(
-        editingReminder.dueOdometer ? String(editingReminder.dueOdometer) : ''
-      );
+      setIntervalKm(String(editingReminder.intervalKm ?? 2000));
       setDueDate(
         editingReminder.dueDate ? editingReminder.dueDate.slice(0, 10) : ''
       );
     } else {
       setTitle('');
       setType('odometer');
-      setIntervalKm('5000');
-      setDueOdometer(String(currentOdometer + 5000));
+      setIntervalKm(vehicle?.type === 'motorcycle' ? '2000' : '5000');
       const d = new Date();
       d.setMonth(d.getMonth() + 3);
       setDueDate(d.toISOString().slice(0, 10));
     }
-  }, [open, editingReminder, currentOdometer]);
+  }, [open, editingReminder, vehicle?.type]);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -65,19 +68,18 @@ export function ReminderSheet({
       return;
     }
     if (!vehicle) return;
+    if (type === 'odometer' && computedDueOdometer === null) return;
 
     const now = new Date().toISOString();
+    const cleanInterval = Math.round(parsedIntervalKm);
     await onSave({
       id: editingReminder?.id ?? `rem-${Date.now()}`,
       vehicleId: vehicle.id,
       title: title.trim(),
       type,
-      dueOdometer: type === 'odometer' ? Number(dueOdometer) : undefined,
-      intervalKm: type === 'odometer' ? Number(intervalKm) : undefined,
-      lastCompletedOdometer:
-        type === 'odometer'
-          ? editingReminder?.lastCompletedOdometer ?? currentOdometer
-          : undefined,
+      dueOdometer: type === 'odometer' ? computedDueOdometer! : undefined,
+      intervalKm: type === 'odometer' ? cleanInterval : undefined,
+      lastCompletedOdometer: type === 'odometer' ? baseOdometer : undefined,
       dueDate:
         type === 'date' && dueDate
           ? new Date(`${dueDate}T09:00:00`).toISOString()
@@ -142,34 +144,55 @@ export function ReminderSheet({
           </div>
 
           {type === 'odometer' ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor={`${formId}-dueodo`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
-                  Target Odometer (km) *
-                </label>
-                <input
-                  id={`${formId}-dueodo`}
-                  type="number"
-                  inputMode="numeric"
-                  required
-                  value={dueOdometer}
-                  onChange={(e) => setDueOdometer(e.target.value)}
-                  className="ios-input tabular-nums"
-                />
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor={`${formId}-intkm`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                    Interval (km) *
+                  </label>
+                  <input
+                    id={`${formId}-intkm`}
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    step={1}
+                    required
+                    value={intervalKm}
+                    onChange={(e) => setIntervalKm(e.target.value)}
+                    data-error={`${formId}-intkm-err`}
+                    className="ios-input tabular-nums"
+                    placeholder="Contoh: 2000"
+                  />
+                  <div id={`${formId}-intkm-err`} className="error-msg">
+                    <span role="img" aria-label="Error">⚠️</span> Masukkan interval &gt; 0 km.
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor={`${formId}-dueodo`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
+                    Target Odometer (km)
+                  </label>
+                  <input
+                    id={`${formId}-dueodo`}
+                    type="text"
+                    readOnly
+                    disabled
+                    value={
+                      computedDueOdometer !== null
+                        ? computedDueOdometer.toLocaleString('id-ID')
+                        : '—'
+                    }
+                    className="ios-input tabular-nums opacity-65 cursor-not-allowed"
+                    aria-describedby={`${formId}-dueodo-hint`}
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor={`${formId}-intkm`} className="block text-[13px] font-medium mb-1" style={{ color: 'var(--ios-secondary)' }}>
-                  Interval (km)
-                </label>
-                <input
-                  id={`${formId}-intkm`}
-                  type="number"
-                  inputMode="numeric"
-                  value={intervalKm}
-                  onChange={(e) => setIntervalKm(e.target.value)}
-                  className="ios-input tabular-nums"
-                />
-              </div>
+              <p
+                id={`${formId}-dueodo-hint`}
+                className="text-[11px] tabular-nums"
+                style={{ color: 'var(--ios-secondary)' }}
+              >
+                Otomatis dihitung dari odometer acuan ({baseOdometer.toLocaleString('id-ID')} km) + interval pergantian.
+              </p>
             </div>
           ) : (
             <ThemedDateTimeField

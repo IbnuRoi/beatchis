@@ -28,6 +28,7 @@ import {
   formatIDR,
   formatIDRCompact,
   formatNumber,
+  sortRemindersByNearest,
 } from '../utils/calculations';
 
 interface DashboardViewProps {
@@ -66,7 +67,10 @@ export function DashboardView({
   onNavigateTab,
   onEditFuel,
 }: DashboardViewProps) {
-  const activeReminders = reminders.filter((r) => !r.isCompleted).slice(0, 3);
+  const activeReminders = sortRemindersByNearest(
+    reminders.filter((r) => !r.isCompleted),
+    stats.currentOdometer
+  ).slice(0, 3);
 
   return (
     <div className="space-y-5">
@@ -290,7 +294,7 @@ export function DashboardView({
               let progress = 0;
               let urgent = false;
 
-              if (rem.type === 'odometer' && rem.dueOdometer) {
+              if (rem.type === 'odometer' && typeof rem.dueOdometer === 'number') {
                 const remain = rem.dueOdometer - stats.currentOdometer;
                 subtitle =
                   remain <= 0
