@@ -22,6 +22,7 @@ import type {
 } from '../types/models';
 import {
   type ComputedFuelLog,
+  type EstimatedFuelLevel,
   type VehicleStatsSummary,
   formatDateShort,
   formatEfficiency,
@@ -36,6 +37,7 @@ interface DashboardViewProps {
   vehicles: Vehicle[];
   activeVehicle: Vehicle | undefined;
   stats: VehicleStatsSummary;
+  estimatedFuel: EstimatedFuelLevel | null;
   efficiencyUnit: EfficiencyUnit;
   recentFuelLogs: ComputedFuelLog[];
   recentTrips: TripRecord[];
@@ -55,6 +57,7 @@ export function DashboardView({
   vehicles,
   activeVehicle,
   stats,
+  estimatedFuel,
   efficiencyUnit,
   recentFuelLogs,
   recentTrips,
@@ -208,6 +211,145 @@ export function DashboardView({
           </div>
         </div>
       </section>
+
+      {/* Estimated Remaining Fuel Tank Gauge */}
+      {estimatedFuel && (
+        <section aria-label="Perkiraan Sisa BBM" className="ios-card p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Fuel
+                size={16}
+                className="shrink-0"
+                style={{
+                  color:
+                    estimatedFuel.status === 'critical'
+                      ? 'var(--ios-red)'
+                      : estimatedFuel.status === 'low'
+                      ? 'var(--ios-orange)'
+                      : estimatedFuel.status === 'ok'
+                      ? 'var(--ios-green)'
+                      : 'var(--ios-blue)',
+                }}
+              />
+              <h2 className="text-[14px] font-semibold truncate">
+                Perkiraan Sisa BBM
+              </h2>
+            </div>
+
+            <span
+              className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: 'var(--ios-fill)',
+                color:
+                  estimatedFuel.status === 'critical'
+                    ? 'var(--ios-red)'
+                    : estimatedFuel.status === 'low'
+                    ? 'var(--ios-orange)'
+                    : estimatedFuel.status === 'ok'
+                    ? 'var(--ios-green)'
+                    : 'var(--ios-secondary)',
+              }}
+            >
+              {estimatedFuel.status === 'critical'
+                ? 'Segera Isi BBM'
+                : estimatedFuel.status === 'low'
+                ? 'Mulai Menipis'
+                : estimatedFuel.status === 'ok'
+                ? 'Aman'
+                : 'Belum Ada Log'}
+            </span>
+          </div>
+
+          {!estimatedFuel.hasFuelHistory ? (
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[12px] leading-relaxed" style={{ color: 'var(--ios-secondary)' }}>
+                Catat pengisian BBM pertama untuk memantau perkiraan sisa tangki ({formatNumber(estimatedFuel.tankCapacityLiters, 1)} L).
+              </p>
+              <button
+                type="button"
+                onClick={onAddFuel}
+                className="px-3 py-1.5 rounded-xl btn-primary text-[12px] font-semibold shrink-0 active:opacity-80"
+              >
+                Isi BBM
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-1.5 flex-wrap">
+                    <span className="font-display text-[24px] sm:text-[28px] font-bold tracking-tight leading-none tabular-nums">
+                      ~{formatNumber(estimatedFuel.remainingLiters, 1)} L
+                    </span>
+                    <span className="text-[12px] font-medium tabular-nums" style={{ color: 'var(--ios-secondary)' }}>
+                      / {formatNumber(estimatedFuel.tankCapacityLiters, 1)} L ({estimatedFuel.remainingPct}%)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-[11px]" style={{ color: 'var(--ios-secondary)' }}>
+                    Estimasi Jarak
+                  </div>
+                  <div className="text-[15px] font-bold tabular-nums">
+                    ±{estimatedFuel.estimatedRangeKm.toLocaleString('id-ID')} km
+                  </div>
+                </div>
+              </div>
+
+              {/* Visual Fuel Gauge Bar (E - 1/2 - F) */}
+              <div className="space-y-1">
+                <div
+                  className="h-3 rounded-full overflow-hidden relative"
+                  style={{ backgroundColor: 'var(--ios-fill)' }}
+                  role="progressbar"
+                  aria-label="Perkiraan persentase sisa BBM di tangki"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={estimatedFuel.remainingPct}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(estimatedFuel.remainingPct > 0 ? 4 : 0, estimatedFuel.remainingPct)}%`,
+                      backgroundColor:
+                        estimatedFuel.status === 'critical'
+                          ? 'var(--ios-red)'
+                          : estimatedFuel.status === 'low'
+                          ? 'var(--ios-orange)'
+                          : 'var(--ios-green)',
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-semibold tabular-nums px-0.5" style={{ color: 'var(--ios-tertiary)' }}>
+                  <span>E</span>
+                  <span>¼</span>
+                  <span>½</span>
+                  <span>¾</span>
+                  <span>F</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]" style={{ color: 'var(--ios-secondary)' }}>
+                <span className="truncate">
+                  Terpakai ~{formatNumber(estimatedFuel.fuelUsedSinceLastFuelLiters, 2)} L ({formatNumber(estimatedFuel.distanceSinceLastFuelKm, 1)} km) • Acuan {formatNumber(estimatedFuel.kmPerLiterUsed, 1)} km/L
+                  {estimatedFuel.efficiencySource === 'default' ? ' (default)' : ''}
+                </span>
+                {estimatedFuel.status === 'critical' && (
+                  <button
+                    type="button"
+                    onClick={onAddFuel}
+                    className="text-[11px] font-semibold shrink-0 active:opacity-70"
+                    style={{ color: 'var(--ios-blue)' }}
+                  >
+                    Catat Isi →
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      )}
 
       {/* This Month Responsive Summary Cards */}
       <section aria-label="Ringkasan Bulan Ini" className="grid grid-cols-2 lg:grid-cols-4 gap-3">

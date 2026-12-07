@@ -267,6 +267,40 @@ export function computeFuelLogs(logs: FuelLog[]): ComputedFuelLog[] {
     .map((item) => computedMap.get(item.id)!);
 }
 
+export function getTripDistanceAfterMs(
+  trip: TripRecord,
+  anchorMs: number
+): number {
+  const tripStartMs = new Date(trip.startedAt).getTime();
+  const tripEndMs = new Date(trip.endedAt || trip.startedAt).getTime();
+  if (!Number.isFinite(tripEndMs) || tripEndMs <= anchorMs) return 0;
+  if (!Number.isFinite(tripStartMs) || tripStartMs >= anchorMs || anchorMs <= 0) {
+    return Math.max(0, trip.distanceKm);
+  }
+
+  // Trip straddles the odometer/fuel anchor timestamp: only count distance traveled AFTER anchorMs
+  if (trip.telemetry && trip.telemetry.length >= 2) {
+    const anchorElapsedSec = (anchorMs - tripStartMs) / 1000;
+    let distAtAnchor = 0;
+    for (let i = 1; i < trip.telemetry.length; i++) {
+      const prev = trip.telemetry[i - 1];
+      const curr = trip.telemetry[i];
+      if (anchorElapsedSec <= curr[0]) {
+        const dt = Math.max(0.001, curr[0] - prev[0]);
+        const ratio = Math.min(1, Math.max(0, (anchorElapsedSec - prev[0]) / dt));
+        distAtAnchor = prev[1] + ratio * (curr[1] - prev[1]);
+        break;
+      }
+      distAtAnchor = curr[1];
+    }
+    return Math.max(0, trip.distanceKm - distAtAnchor);
+  }
+
+  const totalSpan = Math.max(1, tripEndMs - tripStartMs);
+  const afterRatio = Math.min(1, Math.max(0, (tripEndMs - anchorMs) / totalSpan));
+  return Math.max(0, trip.distanceKm * afterRatio);
+}
+
 export function computeVehicleStats(
   vehicle: Vehicle | undefined,
   fuelLogs: FuelLog[],
@@ -305,10 +339,10 @@ export function computeVehicleStats(
   }
 
   // Auto-increment odometer using trips recorded after the latest odometer anchor
-  const tripsAfterAnchorKm = trips.reduce((sum, t) => {
-    const tripEndMs = new Date(t.endedAt || t.startedAt).getTime();
-    return tripEndMs > anchorTime ? sum + t.distanceKm : sum;
-  }, 0);
+  const tripsAfterAnchorKm = trips.reduce(
+    (sum, t) => sum + getTripDistanceAfterMs(t, anchorTime),
+    0
+  );
 
   const currentOdometer = Math.round(baseOdometer + tripsAfterAnchorKm);
   const totalDistanceKm = Math.max(
@@ -383,6 +417,159 @@ export function computeVehicleStats(
 
 export function getDefaultKmPerLiter(vehicleType?: VehicleType): number {
   return vehicleType === 'motorcycle' ? 45 : 12;
+}
+
+export interface EstimatedFuelLevel {
+  tankCapacityLiters: number;
+  remainingLiters: number;
+  remainingPct: number;
+  estimatedRangeKm: number;
+  distanceSinceLastFuelKm: number;
+  fuelUsedSinceLastFuelLiters: number;
+  kmPerLiterUsed: number;
+  efficiencySource: 'measured' | 'default';
+  hasFuelHistory: boolean;
+  lastFillDate: string | null;
+  lastFillWasFullTank: boolean;
+  status: 'ok' | 'low' | 'critical' | 'unknown';
+}
+
+export function estimateRemainingFuel(params: {
+  vehicle: Vehicle | undefined;
+  fuelLogs: FuelLog[];
+  expenses: ExpenseLog[];
+  trips: TripRecord[];
+  avgKmPerLiter: number | null;
+  liveTripDistanceKm?: number;
+}): EstimatedFuelLevel | null {
+  const {
+    vehicle,
+    fuelLogs,
+    expenses,
+    trips,
+    avgKmPerLiter,
+    liveTripDistanceKm = 0,
+  } = params;
+
+  if (!vehicle || !Number.isFinite(vehicle.tankCapacity) || vehicle.tankCapacity <= 0) {
+    return null;
+  }
+
+  const tankCapacityLiters = vehicle.tankCapacity;
+  const hasMeasuredEff =
+    typeof avgKmPerLiter === 'number' &&
+    Number.isFinite(avgKmPerLiter) &&
+    avgKmPerLiter > 0;
+  const kmPerLiterUsed = hasMeasuredEff
+    ? avgKmPerLiter
+    : getDefaultKmPerLiter(vehicle.type);
+  const efficiencySource: 'measured' | 'default' = hasMeasuredEff
+    ? 'measured'
+    : 'default';
+
+  const asc = [...fuelLogs].sort((a, b) => {
+    if (a.odometer !== b.odometer) return a.odometer - b.odometer;
+    return new Date(a.date).getTime() - new Date(b.date).getTime();
+  });
+
+  if (asc.length === 0) {
+    return {
+      tankCapacityLiters,
+      remainingLiters: 0,
+      remainingPct: 0,
+      estimatedRangeKm: 0,
+      distanceSinceLastFuelKm: 0,
+      fuelUsedSinceLastFuelLiters: 0,
+      kmPerLiterUsed,
+      efficiencySource,
+      hasFuelHistory: false,
+      lastFillDate: null,
+      lastFillWasFullTank: false,
+      status: 'unknown',
+    };
+  }
+
+  // Start walking forward from the latest Full Tank entry (or first fuel entry if none was Full Tank)
+  let startIdx = 0;
+  for (let i = asc.length - 1; i >= 0; i--) {
+    if (asc[i].isFullTank) {
+      startIdx = i;
+      break;
+    }
+  }
+
+  let tankLiters = asc[startIdx].isFullTank
+    ? tankCapacityLiters
+    : Math.min(tankCapacityLiters, Math.max(0, asc[startIdx].liters));
+
+  for (let i = startIdx + 1; i < asc.length; i++) {
+    const prev = asc[i - 1];
+    const curr = asc[i];
+    const deltaKm = Math.max(0, curr.odometer - prev.odometer);
+    tankLiters = Math.max(0, tankLiters - deltaKm / kmPerLiterUsed);
+    if (curr.isFullTank) {
+      tankLiters = tankCapacityLiters;
+    } else {
+      tankLiters = Math.min(tankCapacityLiters, tankLiters + Math.max(0, curr.liters));
+    }
+  }
+
+  const lastLog = asc[asc.length - 1];
+  const lastLogMs = new Date(lastLog.date).getTime();
+
+  let postFuelBaseOdo = lastLog.odometer;
+  let postFuelAnchorMs = Number.isFinite(lastLogMs) ? lastLogMs : 0;
+
+  for (const exp of expenses) {
+    if (typeof exp.odometer === 'number' && exp.odometer > postFuelBaseOdo) {
+      const expMs = new Date(exp.date).getTime();
+      if (!Number.isFinite(lastLogMs) || expMs >= lastLogMs) {
+        postFuelBaseOdo = exp.odometer;
+        postFuelAnchorMs = Math.max(postFuelAnchorMs, Number.isFinite(expMs) ? expMs : 0);
+      }
+    }
+  }
+
+  const tripsAfterPostFuelAnchorKm = trips.reduce(
+    (sum, t) => sum + getTripDistanceAfterMs(t, postFuelAnchorMs),
+    0
+  );
+  const safeLiveKm =
+    typeof liveTripDistanceKm === 'number' &&
+    Number.isFinite(liveTripDistanceKm) &&
+    liveTripDistanceKm > 0
+      ? liveTripDistanceKm
+      : 0;
+
+  const distanceSinceLastFuelKm = Math.max(
+    0,
+    (postFuelBaseOdo - lastLog.odometer) + tripsAfterPostFuelAnchorKm + safeLiveKm
+  );
+  const fuelUsedSinceLastFuelLiters = distanceSinceLastFuelKm / kmPerLiterUsed;
+  const remainingLiters = Math.max(
+    0,
+    Math.min(tankCapacityLiters, tankLiters - fuelUsedSinceLastFuelLiters)
+  );
+  const remainingPct = Math.round((remainingLiters / tankCapacityLiters) * 100);
+  const estimatedRangeKm = Math.round(remainingLiters * kmPerLiterUsed);
+
+  const status: 'ok' | 'low' | 'critical' =
+    remainingPct <= 20 ? 'critical' : remainingPct <= 40 ? 'low' : 'ok';
+
+  return {
+    tankCapacityLiters,
+    remainingLiters: Number(remainingLiters.toFixed(2)),
+    remainingPct,
+    estimatedRangeKm,
+    distanceSinceLastFuelKm: Number(distanceSinceLastFuelKm.toFixed(1)),
+    fuelUsedSinceLastFuelLiters: Number(fuelUsedSinceLastFuelLiters.toFixed(2)),
+    kmPerLiterUsed: Number(kmPerLiterUsed.toFixed(1)),
+    efficiencySource,
+    hasFuelHistory: true,
+    lastFillDate: lastLog.date,
+    lastFillWasFullTank: lastLog.isFullTank,
+    status,
+  };
 }
 
 const EQUIVALENT_KM_PER_DAY = 35;

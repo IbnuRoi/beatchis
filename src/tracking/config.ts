@@ -22,6 +22,12 @@ export const TRACKING_CONFIG = {
   /** Tolak sampel lokasi lama (stale) yang sudah tersimpan OS sebelum trip dimulai. */
   staleSamples: false,
 
+  /** Usia maksimal (ms) sampel GPS live agar cache lokasi basi tidak masuk ke rute. */
+  maxLiveSampleAgeMs: 20_000,
+
+  /** Radius maksimal (meter) marker SPBU dari rute trip agar titik jauh tidak muncul di peta trip. */
+  maxMapFuelStationDistanceMeters: 300,
+
   /** Minta izin lokasi & eskalasi ke "Always" otomatis saat watcher aktif. */
   requestPermissions: true,
 

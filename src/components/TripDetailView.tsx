@@ -113,6 +113,18 @@ export function TripDetailView({
     [layerMode, activePolylineCoords, trip.telemetry]
   );
 
+  // Only show fuel station markers logged during this specific trip window (+- 5 min)
+  const tripFuelStations = useMemo(() => {
+    const startMs = new Date(trip.startedAt).getTime() - 5 * 60_000;
+    const endMs = new Date(trip.endedAt).getTime() + 5 * 60_000;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return [];
+    return fuelStations.filter((st) => {
+      if (typeof st.lat !== 'number' || typeof st.lng !== 'number') return false;
+      const t = new Date(st.date).getTime();
+      return Number.isFinite(t) && t >= startMs && t <= endMs;
+    });
+  }, [fuelStations, trip.startedAt, trip.endedAt]);
+
   const openEdit = () => {
     setEditTitle(trip.title);
     setEditCategory(trip.category);
@@ -319,7 +331,7 @@ export function TripDetailView({
               ? '#3b82f6'
               : undefined
           }
-          fuelStations={fuelStations}
+          fuelStations={tripFuelStations}
           heightClass={mapExpanded ? 'h-96' : 'h-56'}
         />
         <button

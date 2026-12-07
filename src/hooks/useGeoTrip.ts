@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ActiveTripState,
+  FuelLog,
   GeoPoint,
   TripCategory,
   TripRecord,
@@ -248,7 +249,13 @@ export function useGeoTrip({
         setGpsError(null);
       }
 
-      const now = sample.timestamp || Date.now();
+      const rawNow = Date.now();
+      const now = sample.timestamp && Number.isFinite(sample.timestamp) ? sample.timestamp : rawNow;
+
+      // Reject stale cached OS fixes (> maxLiveSampleAgeMs old) so random old locations never pollute live routes
+      if (rawNow - now > TRACKING_CONFIG.maxLiveSampleAgeMs) {
+        return;
+      }
 
       setActiveTrip((prev) => {
         if (!prev || prev.status !== 'recording') return prev;
@@ -519,7 +526,7 @@ export function useGeoTrip({
     async (
       title: string,
       category: TripCategory,
-      initialPosition?: { lat: number; lng: number; address?: string }
+      initialPosition?: { lat: number; lng: number; address?: string; accuracy?: number }
     ) => {
       if (!activeVehicleId) return;
       const now = Date.now();
@@ -527,11 +534,17 @@ export function useGeoTrip({
       const initialPoints: GeoPoint[] = [];
       const initialRawPoints: GeoPoint[] = [];
       if (initialPosition) {
+        const seedAccuracy =
+          typeof initialPosition.accuracy === 'number' &&
+          Number.isFinite(initialPosition.accuracy) &&
+          initialPosition.accuracy > 0
+            ? initialPosition.accuracy
+            : TRACKING_CONFIG.maxAccuracyMeters;
         const seedRaw: GeoPoint = {
           lat: initialPosition.lat,
           lng: initialPosition.lng,
           timestamp: now,
-          accuracy: 10,
+          accuracy: seedAccuracy,
         };
         initialRawPoints.push(seedRaw);
         const evalSeed = evaluateAndFilterPoint(nextFilterState, seedRaw);
@@ -936,6 +949,190 @@ export function useGeoTrip({
     await onPersistActiveTrip(null);
   }, [releaseWakeLock, onPersistActiveTrip]);
 
+  /**
+   * Dipanggil otomatis ketika pengguna menyimpan catatan isi BBM saat trip GPS masih aktif.
+   * Segmen sebelum isi BBM disimpan otomatis (berakhir tepat sebelum waktu isi BBM agar odometer & sisa tangki akurat),
+   * lalu titik awal trip aktif langsung diulang di posisi SPBU tanpa menghentikan perekaman GPS.
+   */
+  const reanchorTripOnFuelRefill = useCallback(
+    async (
+      fuelLog: FuelLog
+    ): Promise<{ archivedLeg?: TripRecord; reanchored: boolean }> => {
+      const current = activeTripRef.current;
+      if (!current || current.vehicleId !== fuelLog.vehicleId) {
+        return { reanchored: false };
+      }
+
+      const now = Date.now();
+      const parsedFuelMs = new Date(fuelLog.date).getTime();
+      const refuelMs = Number.isFinite(parsedFuelMs) ? parsedFuelMs : now;
+      const preEndMs = Math.max(current.startedAt + 1000, Math.min(now, refuelMs) - 1000);
+      const nextStartMs = Math.max(now, refuelMs + 1000);
+
+      const lastFiltered = current.points[current.points.length - 1];
+      const anchorLat =
+        typeof fuelLog.lat === 'number' && Number.isFinite(fuelLog.lat)
+          ? fuelLog.lat
+          : lastFiltered?.lat;
+      const anchorLng =
+        typeof fuelLog.lng === 'number' && Number.isFinite(fuelLog.lng)
+          ? fuelLog.lng
+          : lastFiltered?.lng;
+      const stationLabel = fuelLog.stationName?.trim() || 'SPBU';
+
+      let archivedLeg: TripRecord | undefined;
+      const filteredDistKm = computeFilteredDistanceKm(current.points);
+      const preDistKm = Number(Math.max(current.distanceKm, filteredDistKm).toFixed(2));
+
+      if (preDistKm >= 0.05 || current.points.length >= 2) {
+        const extraPause =
+          current.status === 'paused' && current.lastPauseStartedAt
+            ? Math.max(0, preEndMs - current.lastPauseStartedAt)
+            : 0;
+        const durationSec = Math.max(
+          1,
+          Math.round(
+            (preEndMs - current.startedAt - current.pausedAccumulatedMs - extraPause) / 1000
+          )
+        );
+        const avgSpeedKmh =
+          durationSec > 0 ? Number(((preDistKm / durationSec) * 3600).toFixed(1)) : 0;
+        const { estimatedFuelLiters, estimatedCost } = estimateTripFuelAndCost({
+          distanceKm: preDistKm,
+          avgKmPerLiter: avgKmPerLiterRef.current,
+          lastPricePerLiter: lastPricePerLiterRef.current,
+          vehicleType: vehicleTypeRef.current,
+        });
+
+        const first = current.points[0];
+        const startLat = first?.lat ?? anchorLat ?? -6.2088;
+        const startLng = first?.lng ?? anchorLng ?? 106.8456;
+        const endLat = lastFiltered?.lat ?? anchorLat ?? startLat;
+        const endLng = lastFiltered?.lng ?? anchorLng ?? startLng;
+
+        const telemetry = buildTripTelemetry(current.points, current.startedAt, preDistKm);
+        const filteredPolyline = encodeGeoPoints(current.points);
+        const rawPolyline = encodeGeoPoints(current.rawPoints ?? current.points);
+        const maxPts = TRACKING_CONFIG.maxTripStoredGeoPoints;
+        const storedRawPoints = (current.rawPoints ?? current.points).slice(-maxPts);
+        const storedFilteredPoints = current.points.slice(-maxPts);
+
+        archivedLeg = {
+          id: `${current.id}-refuel-${preEndMs}`,
+          vehicleId: current.vehicleId,
+          title: `${current.title} (Sebelum Isi BBM)`,
+          category: current.category,
+          startedAt: new Date(current.startedAt).toISOString(),
+          endedAt: new Date(preEndMs).toISOString(),
+          durationSec,
+          distanceKm: preDistKm,
+          avgSpeedKmh,
+          maxSpeedKmh: Number(current.maxSpeedKmh.toFixed(1)),
+          estimatedFuelLiters,
+          estimatedCost,
+          encodedPolyline: current.liveSnappedPolyline || filteredPolyline,
+          rawPolyline: rawPolyline || undefined,
+          filteredPolyline: filteredPolyline || undefined,
+          snappedPolyline: current.liveSnappedPolyline || undefined,
+          snappedToRoad: Boolean(current.liveSnappedPolyline),
+          rawPoints: storedRawPoints.length > 0 ? storedRawPoints : undefined,
+          filteredPoints: storedFilteredPoints.length > 0 ? storedFilteredPoints : undefined,
+          filterStats: current.filterStats,
+          startLat,
+          startLng,
+          endLat,
+          endLng,
+          startAddress: current.startAddress || formatCoordFallback(startLat, startLng),
+          endAddress: stationLabel,
+          telemetry: telemetry.length >= 2 ? telemetry : undefined,
+          notes: `Segmen otomatis sebelum isi BBM di ${stationLabel} (${fuelLog.liters} L).`,
+          createdAt: new Date(now).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+        };
+
+        await onCompleteTrip(archivedLeg);
+
+        if (current.points.length >= 2) {
+          const legPoints = current.points;
+          const legId = archivedLeg.id;
+          void resolveRoadRouteAndDistance(legPoints, TRACKING_CONFIG.mapMatchTimeoutMs)
+            .then(async (res) => {
+              if (!res.snappedToRoad || !res.encodedPolyline || res.distanceKm <= 0) return;
+              const latestStored = await (await getDB()).get('trips', legId).catch(() => undefined);
+              if (!latestStored) return;
+              const snappedDist = Number(res.distanceKm.toFixed(2));
+              const snappedAvg =
+                latestStored.durationSec > 0
+                  ? Number(((snappedDist / latestStored.durationSec) * 3600).toFixed(1))
+                  : 0;
+              const est = estimateTripFuelAndCost({
+                distanceKm: snappedDist,
+                avgKmPerLiter: avgKmPerLiterRef.current,
+                lastPricePerLiter: lastPricePerLiterRef.current,
+                vehicleType: vehicleTypeRef.current,
+              });
+              await onCompleteTrip({
+                ...latestStored,
+                distanceKm: snappedDist,
+                avgSpeedKmh: snappedAvg,
+                estimatedFuelLiters: est.estimatedFuelLiters,
+                estimatedCost: est.estimatedCost,
+                encodedPolyline: res.encodedPolyline,
+                snappedPolyline: res.encodedPolyline,
+                snappedToRoad: true,
+                updatedAt: new Date().toISOString(),
+              }).catch(() => {});
+            })
+            .catch(() => {});
+        }
+      }
+
+      const anchorPoint: GeoPoint | null =
+        typeof anchorLat === 'number' && typeof anchorLng === 'number'
+          ? {
+              lat: anchorLat,
+              lng: anchorLng,
+              timestamp: nextStartMs,
+              speed: 0,
+              altitude: lastFiltered?.altitude ?? null,
+              accuracy: lastFiltered?.accuracy ?? 10,
+            }
+          : null;
+
+      const nextPoints = anchorPoint ? [anchorPoint] : [];
+      filterStateRef.current = createInitialFilterState(nextPoints);
+      velocityAnchorRef.current = anchorPoint
+        ? { lat: anchorPoint.lat, lng: anchorPoint.lng, timestamp: nextStartMs }
+        : null;
+      lastMovedAtRef.current = nextStartMs;
+      inFlightRoadPreviewRef.current = null;
+      resolvedRoadPreviewRef.current = null;
+
+      const reanchoredTrip: ActiveTripState = {
+        ...current,
+        startedAt: nextStartMs,
+        pausedAccumulatedMs: 0,
+        lastPauseStartedAt: current.status === 'paused' ? nextStartMs : undefined,
+        distanceKm: 0,
+        currentSpeedKmh: 0,
+        maxSpeedKmh: 0,
+        startAddress: stationLabel,
+        points: nextPoints,
+        rawPoints: nextPoints,
+        liveSnappedPolyline: undefined,
+        filterStats: filterStateRef.current.stats,
+        updatedAt: nextStartMs,
+      };
+
+      setActiveTrip(reanchoredTrip);
+      await onPersistActiveTrip(reanchoredTrip);
+      pushTripNotification(reanchoredTrip, false);
+
+      return { archivedLeg, reanchored: true };
+    },
+    [onCompleteTrip, onPersistActiveTrip, pushTripNotification]
+  );
+
   const simulateDemoMovement = useCallback(async () => {
     setActiveTrip((prev) => {
       if (!prev) return prev;
@@ -1071,6 +1268,7 @@ export function useGeoTrip({
     pauseTrip,
     resumeTrip,
     stopAndSaveTrip,
+    reanchorTripOnFuelRefill,
     previewRoadRoute,
     discardTrip,
     simulateDemoMovement,

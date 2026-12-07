@@ -85,7 +85,49 @@ if (!content.includes('@objc func getPermissionStatus(_ call: CAPPluginCall)')) 
   }
 }
 
-// 2. Preserve batched intermediate CLLocation points in background updates
+// 2. Reject invalid CoreLocation fixes (horizontalAccuracy < 0)
+const oldIsLocationValid = `    func isLocationValid(_ location: CLLocation) -> Bool {
+        return (
+            allowStale ||
+            location.timestamp >= created
+        )
+    }`;
+
+const newIsLocationValid = `    func isLocationValid(_ location: CLLocation) -> Bool {
+        if location.horizontalAccuracy < 0 {
+            return false
+        }
+        return (
+            allowStale ||
+            location.timestamp >= created
+        )
+    }`;
+
+if (content.includes(oldIsLocationValid)) {
+  content = content.replace(oldIsLocationValid, newIsLocationValid);
+  changed = true;
+}
+
+// 3. Configure automotive navigation accuracy & activityType on iOS CLLocationManager
+const oldAccuracyBlock = `            let externalPower = [
+                .full,
+                .charging
+            ].contains(UIDevice.current.batteryState)
+            manager.desiredAccuracy = (
+                externalPower
+                ? kCLLocationAccuracyBestForNavigation
+                : kCLLocationAccuracyBest
+            )`;
+
+const newAccuracyBlock = `            manager.activityType = .automotiveNavigation
+            manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation`;
+
+if (content.includes(oldAccuracyBlock)) {
+  content = content.replace(oldAccuracyBlock, newAccuracyBlock);
+  changed = true;
+}
+
+// 4. Preserve batched intermediate CLLocation points in background updates
 const singleLastBlock = `        if let location = locations.last {
             if let watcher = self.watchers.first(
                 where: { $0.locationManager == manager }
@@ -117,7 +159,7 @@ if (content.includes(singleLastBlock)) {
 
 if (changed) {
   fs.writeFileSync(pluginSwiftPath, content, 'utf8');
-  console.log('[patch-ios-location] Berhasil menambahkan getPermissionStatus & batch locations pada Plugin.swift.');
+  console.log('[patch-ios-location] Berhasil memperbarui Plugin.swift (getPermissionStatus, automotiveNavigation, horizontalAccuracy guard, batch locations).');
 } else {
   console.log('[patch-ios-location] Plugin.swift sudah up-to-date.');
 }

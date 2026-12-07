@@ -5,6 +5,7 @@ import {
   Calendar,
   Check,
   ChevronRight,
+  Fuel,
   Lock,
   MapPin,
   Moon,
@@ -79,8 +80,9 @@ interface TripTrackerViewProps {
   onStartTrip: (
     title: string,
     category: TripCategory,
-    initialPosition?: { lat: number; lng: number; address?: string }
+    initialPosition?: { lat: number; lng: number; address?: string; accuracy?: number }
   ) => Promise<void>;
+  onAddFuelDuringTrip?: () => void;
   onPauseTrip: () => Promise<void>;
   onResumeTrip: () => Promise<void>;
   onStopAndSaveTrip: (
@@ -145,6 +147,7 @@ export function TripTrackerView({
   onRefreshPermissionStatus,
   onOpenLocationSettings,
   onStartTrip,
+  onAddFuelDuringTrip,
   onPauseTrip,
   onResumeTrip,
   onStopAndSaveTrip,
@@ -173,6 +176,7 @@ export function TripTrackerView({
     lat: number;
     lng: number;
     address: string;
+    accuracy?: number;
   } | null>(null);
   const [locHint, setLocHint] = useState<string | null>(null);
   const [startingTrip, setStartingTrip] = useState(false);
@@ -268,7 +272,17 @@ export function TripTrackerView({
         return;
       }
       const address = await reverseGeocodeStreet(sample.latitude, sample.longitude);
-      setDetectedPos({ lat: sample.latitude, lng: sample.longitude, address });
+      setDetectedPos({
+        lat: sample.latitude,
+        lng: sample.longitude,
+        address,
+        accuracy: sample.accuracy,
+      });
+      if (sample.accuracy > TRACKING_CONFIG.maxAccuracyMeters) {
+        setLocHint(
+          `Sinyal GPS awal masih ±${Math.round(sample.accuracy)}m. Titik mulai akan otomatis terkunci begitu akurasi ≤${TRACKING_CONFIG.maxAccuracyMeters}m.`
+        );
+      }
       setDetectingLoc(false);
       void onRefreshPermissionStatus();
     });
@@ -736,7 +750,10 @@ export function TripTrackerView({
                     ? '#3b82f6'
                     : undefined
                 }
-                fuelStations={fuelStations}
+                fuelStations={fuelStations.filter((st) => {
+                  const t = new Date(st.date).getTime();
+                  return Number.isFinite(t) && t >= activeTrip.startedAt;
+                })}
                 liveMarker={
                   activeTrip.points.length > 0
                     ? {
@@ -834,6 +851,18 @@ export function TripTrackerView({
               <X size={16} /> Batal
             </button>
           </div>
+
+          {onAddFuelDuringTrip && (
+            <button
+              type="button"
+              onClick={onAddFuelDuringTrip}
+              className="w-full py-2.5 px-3 rounded-xl font-semibold text-[13px] flex items-center justify-center gap-2 active:opacity-75"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
+            >
+              <Fuel size={15} />
+              Isi BBM di Tengah Trip (Auto-Reset Titik Awal)
+            </button>
+          )}
 
           <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--ios-secondary)' }}>
             <span>

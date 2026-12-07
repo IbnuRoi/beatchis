@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { TRACKING_CONFIG } from '../tracking/config';
+import { haversineMeters } from '../tracking/filter';
 import type { FuelLog, GeoPoint } from '../types/models';
 
 export interface ColoredRouteSegment {
@@ -328,9 +329,32 @@ export function TripMap({
         .addTo(group);
     }
 
+    const isNearRoute = (lat: number, lng: number): boolean => {
+      if (coords.length === 0) return true;
+      const maxDistM = TRACKING_CONFIG.maxMapFuelStationDistanceMeters;
+      // Sample route coordinates if very long to keep map render instant on iPhone
+      const step = coords.length > 200 ? Math.ceil(coords.length / 200) : 1;
+      for (let i = 0; i < coords.length; i += step) {
+        if (haversineMeters(coords[i][0], coords[i][1], lat, lng) <= maxDistM) {
+          return true;
+        }
+      }
+      const last = coords[coords.length - 1];
+      return haversineMeters(last[0], last[1], lat, lng) <= maxDistM;
+    };
+
     for (const st of fuelStations) {
-      if (typeof st.lat === 'number' && typeof st.lng === 'number') {
-        boundsCoords.push([st.lat, st.lng]);
+      if (
+        typeof st.lat === 'number' &&
+        typeof st.lng === 'number' &&
+        Number.isFinite(st.lat) &&
+        Number.isFinite(st.lng) &&
+        isNearRoute(st.lat, st.lng)
+      ) {
+        // Never expand trip route bounds to distant fuel logs when a route or live marker exists
+        if (coords.length === 0 && !liveMarker) {
+          boundsCoords.push([st.lat, st.lng]);
+        }
         const popupNode = document.createElement('div');
         const stationTitleEl = document.createElement('b');
         stationTitleEl.textContent = st.stationName || st.fuelType;

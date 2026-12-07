@@ -14,6 +14,7 @@ import { useGeoTrip } from './hooks/useGeoTrip';
 import { useTheme } from './hooks/useTheme';
 import { getActiveEdgeBackHandler } from './utils/edgeSwipeBack';
 import { getFuelPrice } from './utils/fuelPrices';
+import { estimateRemainingFuel } from './utils/calculations';
 import type {
   AppTab,
   ExpenseLog,
@@ -298,6 +299,25 @@ export function App() {
     },
   });
 
+  const activeVehicleLiveTrip =
+    geoTrip.activeTrip && geoTrip.activeTrip.vehicleId === store.activeVehicle?.id
+      ? geoTrip.activeTrip
+      : null;
+  const liveTripDistanceKm = activeVehicleLiveTrip?.distanceKm ?? 0;
+  const activeTripLastPoint =
+    activeVehicleLiveTrip && activeVehicleLiveTrip.points.length > 0
+      ? activeVehicleLiveTrip.points[activeVehicleLiveTrip.points.length - 1]
+      : null;
+
+  const estimatedFuel = estimateRemainingFuel({
+    vehicle: store.activeVehicle,
+    fuelLogs: store.vehicleFuelLogs,
+    expenses: store.vehicleExpenses,
+    trips: store.vehicleTrips,
+    avgKmPerLiter: store.stats.avgKmPerLiter,
+    liveTripDistanceKm,
+  });
+
   // Modal Sheets state
   const [fuelSheetOpen, setFuelSheetOpen] = useState(false);
   const [editingFuel, setEditingFuel] = useState<FuelLog | null>(null);
@@ -382,6 +402,7 @@ export function App() {
             vehicles={store.vehicles}
             activeVehicle={store.activeVehicle}
             stats={store.stats}
+            estimatedFuel={estimatedFuel}
             efficiencyUnit={store.settings.efficiencyUnit}
             recentFuelLogs={store.computedFuelLogs}
             recentTrips={store.vehicleTrips}
@@ -444,6 +465,10 @@ export function App() {
             onRefreshPermissionStatus={geoTrip.refreshPermissionStatus}
             onOpenLocationSettings={geoTrip.openAppLocationSettings}
             onStartTrip={geoTrip.startTrip}
+            onAddFuelDuringTrip={() => {
+              setEditingFuel(null);
+              setFuelSheetOpen(true);
+            }}
             onPauseTrip={geoTrip.pauseTrip}
             onResumeTrip={geoTrip.resumeTrip}
             onStopAndSaveTrip={geoTrip.stopAndSaveTrip}
@@ -544,12 +569,35 @@ export function App() {
         open={fuelSheetOpen}
         onClose={() => setFuelSheetOpen(false)}
         vehicle={store.activeVehicle}
-        lastOdometer={store.stats.currentOdometer}
-        tripsAddedKm={store.stats.tripsAddedToOdometerKm}
+        lastOdometer={store.stats.currentOdometer + Math.round(liveTripDistanceKm)}
+        tripsAddedKm={Number((store.stats.tripsAddedToOdometerKm + liveTripDistanceKm).toFixed(1))}
+        activeTripInfo={
+          !editingFuel && activeVehicleLiveTrip
+            ? {
+                distanceKm: activeVehicleLiveTrip.distanceKm,
+                lastCoords: activeTripLastPoint
+                  ? {
+                      lat: Number(activeTripLastPoint.lat.toFixed(6)),
+                      lng: Number(activeTripLastPoint.lng.toFixed(6)),
+                    }
+                  : null,
+              }
+            : null
+        }
         fuelPrices={store.settings.fuelPrices}
         editingLog={editingFuel}
         onOpenFuelPrices={() => setFuelPricesSheetOpen(true)}
-        onSave={store.upsertFuelLog}
+        onSave={async (log) => {
+          const isNewLog = !editingFuel;
+          await store.upsertFuelLog(log);
+          if (
+            isNewLog &&
+            geoTrip.activeTrip &&
+            geoTrip.activeTrip.vehicleId === log.vehicleId
+          ) {
+            await geoTrip.reanchorTripOnFuelRefill(log);
+          }
+        }}
         onDelete={store.removeFuelLog}
       />
 

@@ -5,10 +5,12 @@ import {
   computePeriodStatsSummary,
   computeReminderDueOdometer,
   computeVehicleStats,
+  estimateRemainingFuel,
   estimateTripFuelAndCost,
   getAvailableStatsMonths,
   getDefaultKmPerLiter,
   getReminderBaseOdometer,
+  getTripDistanceAfterMs,
   sortRemindersByNearest,
 } from './calculations.ts';
 import type {
@@ -152,13 +154,11 @@ test('computePeriodStatsSummary memfilter statistik bulanan tanpa merusak interv
   const vehicle: Vehicle = {
     id: 'v1',
     name: 'Honda Beat',
-    brand: 'Honda',
-    model: 'Beat',
-    year: 2024,
+    brandModel: 'Honda Beat 2024',
     plateNumber: 'B 1234',
     type: 'motorcycle',
     fuelType: 'Pertamax',
-    tankCapacityLiters: 4.2,
+    tankCapacity: 4.2,
     initialOdometer: 1000,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -301,4 +301,131 @@ test('computePeriodStatsSummary memfilter statistik bulanan tanpa merusak interv
   assert.equal(octSummary.tripCount, 1);
   assert.equal(octSummary.tripDistanceKm, 18.4);
   assert.equal(octSummary.totalDistanceKm, 18);
+});
+
+test('getTripDistanceAfterMs hanya menghitung jarak setelah waktu isi BBM bila trip melintasi waktu anchor', () => {
+  const trip: TripRecord = {
+    id: 't-straddle',
+    vehicleId: 'v1',
+    title: 'Trip Lewat SPBU',
+    category: 'Pribadi',
+    startedAt: '2026-12-07T07:00:00.000Z',
+    endedAt: '2026-12-07T07:30:00.000Z',
+    durationSec: 1800,
+    distanceKm: 15,
+    avgSpeedKmh: 30,
+    maxSpeedKmh: 55,
+    estimatedFuelLiters: 0.33,
+    estimatedCost: 4300,
+    encodedPolyline: '',
+    telemetry: [
+      [0, 0, 20, null],
+      [600, 5, 30, null],
+      [1800, 15, 30, null],
+    ],
+    createdAt: '2026-12-07T07:30:00.000Z',
+    updatedAt: '2026-12-07T07:30:00.000Z',
+  };
+
+  // Refuel at 07:10 (600s -> 5 km traveled before refuel, 10 km after refuel)
+  const anchorMs = Date.parse('2026-12-07T07:10:00.000Z');
+  assert.equal(getTripDistanceAfterMs(trip, anchorMs), 10);
+  // Refuel after trip ended -> 0 km
+  assert.equal(getTripDistanceAfterMs(trip, Date.parse('2026-12-07T07:35:00.000Z')), 0);
+  // Refuel before trip started -> full 15 km
+  assert.equal(getTripDistanceAfterMs(trip, Date.parse('2026-12-07T06:50:00.000Z')), 15);
+});
+
+test('estimateRemainingFuel menghitung sisa tangki, estimasi jarak, dan status berdasarkan Full Tank, parsial, dan trip GPS', () => {
+  const motor: Vehicle = {
+    id: 'v1',
+    name: 'Honda Beat',
+    brandModel: 'Honda Beat 2024',
+    plateNumber: 'B 1234',
+    type: 'motorcycle',
+    fuelType: 'Pertamax',
+    tankCapacity: 4.2,
+    initialOdometer: 1000,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+  };
+
+  // Empty fuel history returns unknown status gracefully
+  const emptyEst = estimateRemainingFuel({
+    vehicle: motor,
+    fuelLogs: [],
+    expenses: [],
+    trips: [],
+    avgKmPerLiter: null,
+  });
+  assert.ok(emptyEst);
+  assert.equal(emptyEst.hasFuelHistory, false);
+  assert.equal(emptyEst.status, 'unknown');
+
+  // Full Tank 4.2 L at odo 1000, followed by 45 km trip + 45 km live trip = 90 km at 45 km/L => 2.0 L used => 2.2 L left (~52%, ok)
+  const fullLog: FuelLog = {
+    id: 'f1',
+    vehicleId: 'v1',
+    date: '2026-12-07T01:00:00.000Z',
+    odometer: 1000,
+    liters: 3.5,
+    pricePerLiter: 12950,
+    totalCost: 45325,
+    fuelType: 'Pertamax',
+    stationName: 'SPBU',
+    isFullTank: true,
+    isMissedPrevious: false,
+    createdAt: '2026-12-07T01:00:00.000Z',
+    updatedAt: '2026-12-07T01:00:00.000Z',
+  };
+  const postTrip: TripRecord = {
+    id: 't1',
+    vehicleId: 'v1',
+    title: 'Kerja',
+    category: 'Kerja',
+    startedAt: '2026-12-07T02:00:00.000Z',
+    endedAt: '2026-12-07T03:00:00.000Z',
+    durationSec: 3600,
+    distanceKm: 45,
+    avgSpeedKmh: 45,
+    maxSpeedKmh: 65,
+    estimatedFuelLiters: 1,
+    estimatedCost: 12950,
+    encodedPolyline: '',
+    createdAt: '2026-12-07T03:00:00.000Z',
+    updatedAt: '2026-12-07T03:00:00.000Z',
+  };
+
+  const est = estimateRemainingFuel({
+    vehicle: motor,
+    fuelLogs: [fullLog],
+    expenses: [],
+    trips: [postTrip],
+    avgKmPerLiter: null,
+    liveTripDistanceKm: 45,
+  });
+  assert.ok(est);
+  assert.equal(est.hasFuelHistory, true);
+  assert.equal(est.efficiencySource, 'default');
+  assert.equal(est.kmPerLiterUsed, 45);
+  assert.equal(est.distanceSinceLastFuelKm, 90);
+  assert.equal(est.fuelUsedSinceLastFuelLiters, 2);
+  assert.equal(est.remainingLiters, 2.2);
+  assert.equal(est.remainingPct, 52);
+  assert.equal(est.estimatedRangeKm, 99);
+  assert.equal(est.status, 'ok');
+
+  // High mileage after full tank triggers critical status (<= 20%)
+  const criticalEst = estimateRemainingFuel({
+    vehicle: motor,
+    fuelLogs: [fullLog],
+    expenses: [],
+    trips: [{ ...postTrip, distanceKm: 162 }], // 162 / 45 = 3.6 L used -> 0.6 L left (14%)
+    avgKmPerLiter: 45,
+  });
+  assert.ok(criticalEst);
+  assert.equal(criticalEst.efficiencySource, 'measured');
+  assert.equal(criticalEst.remainingLiters, 0.6);
+  assert.equal(criticalEst.remainingPct, 14);
+  assert.equal(criticalEst.status, 'critical');
 });

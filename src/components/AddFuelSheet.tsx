@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { MapPin, Settings2, Trash2 } from 'lucide-react';
+import { MapPin, Navigation, Settings2, Trash2 } from 'lucide-react';
 import type { FuelLog, Vehicle } from '../types/models';
-import { parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
+import { formatNumber, parseDecimalInput, sanitizeDecimalInput } from '../utils/calculations';
 import { getFuelPrice } from '../utils/fuelPrices';
 import { getCurrentPositionSample } from '../utils/locationProvider';
 import { TRACKING_CONFIG } from '../tracking/config';
@@ -16,6 +16,10 @@ interface AddFuelSheetProps {
   vehicle: Vehicle | undefined;
   lastOdometer: number;
   tripsAddedKm?: number;
+  activeTripInfo?: {
+    distanceKm: number;
+    lastCoords: { lat: number; lng: number } | null;
+  } | null;
   fuelPrices?: Record<string, number>;
   editingLog?: FuelLog | null;
   onOpenFuelPrices?: () => void;
@@ -39,6 +43,7 @@ export function AddFuelSheet({
   vehicle,
   lastOdometer,
   tripsAddedKm = 0,
+  activeTripInfo = null,
   fuelPrices,
   editingLog,
   onOpenFuelPrices,
@@ -57,15 +62,26 @@ export function AddFuelSheet({
   const [stationName, setStationName] = useState('');
   const [isFullTank, setIsFullTank] = useState(true);
   const [isMissedPrevious, setIsMissedPrevious] = useState(false);
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [coords, setCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const [locLoading, setLocLoading] = useState(false);
+  const [locWarning, setLocWarning] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const litersInputRef = useRef<HTMLInputElement>(null);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const initKey = `${editingLog?.id ?? 'new'}:${vehicle?.id ?? 'none'}`;
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
+
     litersInputRef.current?.setCustomValidity('');
     if (editingLog) {
       const dt = toLocalDateAndTime(editingLog.date);
@@ -84,6 +100,7 @@ export function AddFuelSheet({
           ? { lat: editingLog.lat, lng: editingLog.lng }
           : null
       );
+      setLocWarning(null);
       setNotes(editingLog.notes ?? '');
     } else {
       const dt = toLocalDateAndTime();
@@ -99,10 +116,11 @@ export function AddFuelSheet({
       setStationName('');
       setIsFullTank(true);
       setIsMissedPrevious(false);
-      setCoords(null);
+      setCoords(activeTripInfo?.lastCoords ?? null);
+      setLocWarning(null);
       setNotes('');
     }
-  }, [open, editingLog, vehicle, lastOdometer]);
+  }, [open, editingLog, vehicle, lastOdometer, fuelPrices, activeTripInfo]);
 
   const applyNewPrice = (nextPrice: number) => {
     setPricePerLiter(String(nextPrice));
@@ -166,15 +184,26 @@ export function AddFuelSheet({
 
   const handleDetectLocation = () => {
     setLocLoading(true);
+    setLocWarning(null);
     void getCurrentPositionSample(TRACKING_CONFIG.positionTimeoutMs).then((sample) => {
       if (sample) {
-        setCoords({
-          lat: Number(sample.latitude.toFixed(6)),
-          lng: Number(sample.longitude.toFixed(6)),
-        });
-        if (!stationName) {
-          setStationName('SPBU Terdekat (GPS)');
+        const roundedAcc = Math.round(sample.accuracy);
+        if (sample.accuracy > 50) {
+          setLocWarning(
+            `Sinyal GPS kurang akurat (±${roundedAcc} m). Coba ulangi di area terbuka agar titik SPBU tidak melenceng.`
+          );
+        } else {
+          setCoords({
+            lat: Number(sample.latitude.toFixed(6)),
+            lng: Number(sample.longitude.toFixed(6)),
+            accuracy: roundedAcc,
+          });
+          if (!stationName) {
+            setStationName('SPBU Terdekat (GPS)');
+          }
         }
+      } else {
+        setLocWarning('Gagal mendapatkan lokasi GPS. Pastikan izin Lokasi Tepat aktif.');
       }
       setLocLoading(false);
     });
@@ -244,6 +273,24 @@ export function AddFuelSheet({
       }
     >
       <form id={formId} onSubmit={handleSubmit} className="space-y-4">
+        {!editingLog && activeTripInfo && (
+          <div
+            role="status"
+            className="ios-card p-3 flex items-start gap-2.5 text-[12px] leading-relaxed"
+            style={{ borderColor: 'var(--ios-blue)' }}
+          >
+            <Navigation
+              size={15}
+              className="shrink-0 mt-0.5"
+              style={{ color: 'var(--ios-blue)' }}
+            />
+            <div style={{ color: 'var(--ios-secondary)' }}>
+              <strong style={{ color: 'var(--ios-label)' }}>Trip GPS sedang berjalan</strong>{' '}
+              ({formatNumber(activeTripInfo.distanceKm, 2)} km). Saat disimpan, segmen sebelum isi BBM otomatis tersimpan dan posisi SPBU ini langsung menjadi <strong>titik awal lanjutan trip</strong> tanpa mengakhiri perjalanan.
+            </div>
+          </div>
+        )}
+
         {/* 1. Tanggal & Waktu -> Jenis BBM -> Lokasi SPBU */}
         <div className="ios-card p-3.5 space-y-3">
           <ThemedDateTimeField
@@ -296,6 +343,12 @@ export function AddFuelSheet({
             {coords && (
               <p className="text-[11px] mt-1 tabular-nums" style={{ color: 'var(--ios-secondary)' }}>
                 Koordinat: {coords.lat}, {coords.lng}
+                {typeof coords.accuracy === 'number' ? ` (±${coords.accuracy} m)` : ''}
+              </p>
+            )}
+            {locWarning && (
+              <p className="text-[11px] mt-1" style={{ color: 'var(--ios-orange)' }}>
+                {locWarning}
               </p>
             )}
           </div>
