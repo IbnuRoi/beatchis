@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   BarChart3,
   Calendar,
   Check,
+  ChevronLeft,
   ChevronRight,
   Fuel,
   Lock,
@@ -12,7 +14,6 @@ import {
   Navigation,
   Pause,
   Play,
-  Plus,
   RefreshCw,
   Settings2,
   Smartphone,
@@ -35,11 +36,14 @@ import {
   formatDuration,
   formatDurationHuman,
   formatIDR,
+  formatMonthKeyLabel,
   formatMonthYear,
   formatNumber,
   formatTimeShort,
+  getAvailableStatsMonths,
   parseDecimalInput,
   sanitizeDecimalInput,
+  toMonthKey,
 } from '../utils/calculations';
 import {
   formatCoordFallback,
@@ -164,7 +168,9 @@ export function TripTrackerView({
 
   // Detail view vs List view
   const [detailTripId, setDetailTripId] = useState<string | null>(null);
-  const [periodFilter, setPeriodFilter] = useState<'all' | 'weekly'>('all');
+  const currentMonthKey = useMemo(() => toMonthKey(new Date()), []);
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'month' | 'weekly'>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
   const [liveLayerMode, setLiveLayerMode] = useState<TrackLayerMode>('snapped');
 
   // Start Trip Modal + auto-geocoding current road
@@ -214,19 +220,65 @@ export function TripTrackerView({
     [detailTripId, trips]
   );
 
+  const availableMonths = useMemo(
+    () => getAvailableStatsMonths([], [], trips),
+    [trips]
+  );
+
+  useEffect(() => {
+    if (
+      availableMonths.length > 0 &&
+      !availableMonths.some((m) => m.key === selectedMonth)
+    ) {
+      setSelectedMonth(availableMonths[0].key);
+    }
+  }, [availableMonths, selectedMonth]);
+
+  const selectedMonthIndex = useMemo(
+    () => availableMonths.findIndex((m) => m.key === selectedMonth),
+    [availableMonths, selectedMonth]
+  );
+  const canGoPrevMonth =
+    selectedMonthIndex >= 0 && selectedMonthIndex < availableMonths.length - 1;
+  const canGoNextMonth = selectedMonthIndex > 0;
+
+  const handlePrevMonth = () => {
+    if (canGoPrevMonth) {
+      setSelectedMonth(availableMonths[selectedMonthIndex + 1].key);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (canGoNextMonth) {
+      setSelectedMonth(availableMonths[selectedMonthIndex - 1].key);
+    }
+  };
+
+  const selectedMonthLabel = useMemo(
+    () => formatMonthKeyLabel(selectedMonth),
+    [selectedMonth]
+  );
+
   const filteredTrips = useMemo(() => {
     if (periodFilter === 'all') return trips;
+    if (periodFilter === 'month') {
+      return trips.filter((t) => toMonthKey(t.startedAt) === selectedMonth);
+    }
     const weekAgo = Date.now() - 7 * 86400_000;
     return trips.filter((t) => new Date(t.startedAt).getTime() >= weekAgo);
-  }, [trips, periodFilter]);
+  }, [trips, periodFilter, selectedMonth]);
 
   const summary = useMemo(() => {
     const totalDist = filteredTrips.reduce((s, t) => s + t.distanceKm, 0);
     const totalSec = filteredTrips.reduce((s, t) => s + t.durationSec, 0);
+    const totalCost = filteredTrips.reduce((s, t) => s + t.estimatedCost, 0);
+    const totalFuelLiters = filteredTrips.reduce((s, t) => s + t.estimatedFuelLiters, 0);
     const avgSpd = totalSec > 0 ? Math.round((totalDist / totalSec) * 3600) : 0;
     return {
       totalDist,
       totalSec,
+      totalCost,
+      totalFuelLiters,
       avgSpd,
       count: filteredTrips.length,
     };
@@ -536,14 +588,14 @@ export function TripTrackerView({
   }
 
   return (
-    <div className="space-y-5">
-      {/* Top Bar matching Screenshot 1 */}
+    <div className="space-y-5 pb-20">
+      {/* Top Bar */}
       <header className="flex items-center justify-between gap-2 pt-1">
         <div className="min-w-0">
           <p className="text-[12px] font-medium uppercase tracking-wide truncate" style={{ color: 'var(--ios-secondary)' }}>
             Beatchis GPS
           </p>
-          <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight leading-tight">
+          <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight leading-tight">
             Trip Log
           </h1>
         </div>
@@ -569,21 +621,6 @@ export function TripTrackerView({
             style={{ color: 'var(--ios-blue)' }}
           >
             <Settings2 size={18} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTrip) {
-                openSaveDialog();
-              } else {
-                openStartModal();
-              }
-            }}
-            aria-label={activeTrip ? 'Simpan trip aktif' : 'Mulai trip baru'}
-            className="w-9 h-9 rounded-full flex items-center justify-center active:opacity-70"
-            style={{ color: activeTrip ? 'var(--ios-green)' : 'var(--ios-blue)' }}
-          >
-            {activeTrip ? <Check size={19} strokeWidth={2.4} /> : <Plus size={20} strokeWidth={2.4} />}
           </button>
         </div>
       </header>
@@ -898,14 +935,112 @@ export function TripTrackerView({
         </section>
       )}
 
-      {/* Hero Summary Card (Gradient matching current theme + Screenshot 1 layout) */}
-      <section className="rounded-[24px] p-4 sm:p-5 btn-primary shadow-md space-y-5">
-        <div className="text-center space-y-0.5">
-          <div className="font-display text-[30px] sm:text-[36px] font-bold tracking-tight leading-none tabular-nums">
+      {/* Period Filter Control (Semua / Bulanan / 7 Hari) */}
+      <section aria-label="Filter periode trip" className="space-y-2">
+        <div
+          role="group"
+          aria-label="Pilih periode perjalanan"
+          className="grid grid-cols-3 gap-1 p-1 rounded-xl"
+          style={{ backgroundColor: 'var(--ios-fill)' }}
+        >
+          {(
+            [
+              { id: 'all', label: 'Semua' },
+              { id: 'month', label: 'Bulanan' },
+              { id: 'weekly', label: '7 Hari' },
+            ] as const
+          ).map((opt) => {
+            const active = periodFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setPeriodFilter(opt.id)}
+                className="py-2 px-2 rounded-[10px] text-[13px] font-semibold transition-all"
+                style={
+                  active
+                    ? {
+                        backgroundColor: 'var(--ios-card)',
+                        color: 'var(--ios-label)',
+                        boxShadow: '0 1px 4px rgba(15, 23, 42, 0.1)',
+                      }
+                    : { color: 'var(--ios-secondary)' }
+                }
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {periodFilter === 'month' && (
+          <div className="ios-card px-2 py-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handlePrevMonth}
+              disabled={!canGoPrevMonth}
+              aria-label="Bulan sebelumnya"
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 active:opacity-70 disabled:opacity-30 transition-opacity"
+              style={{ backgroundColor: 'var(--ios-fill)' }}
+            >
+              <ChevronLeft size={18} />
+            </button>
+
+            <div className="flex items-center justify-center gap-1.5 min-w-0 flex-1">
+              <Calendar
+                size={15}
+                className="shrink-0"
+                style={{ color: 'var(--ios-blue)' }}
+              />
+              <select
+                aria-label="Pilih bulan perjalanan"
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="bg-transparent text-[14px] font-semibold text-center outline-none cursor-pointer truncate max-w-full"
+                style={{ color: 'var(--ios-label)' }}
+              >
+                {availableMonths.map((opt) => (
+                  <option
+                    key={opt.key}
+                    value={opt.key}
+                    style={{
+                      backgroundColor: 'var(--ios-card)',
+                      color: 'var(--ios-label)',
+                    }}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNextMonth}
+              disabled={!canGoNextMonth}
+              aria-label="Bulan berikutnya"
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 active:opacity-70 disabled:opacity-30 transition-opacity"
+              style={{ backgroundColor: 'var(--ios-fill)' }}
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Hero Summary Card */}
+      <section className="rounded-[24px] p-4 sm:p-5 btn-primary shadow-md space-y-4">
+        <div className="text-center space-y-1">
+          <div className="font-display text-[32px] sm:text-[38px] font-bold tracking-tight leading-none tabular-nums">
             {formatNumber(summary.totalDist, summary.totalDist >= 100 ? 0 : 1)} km
           </div>
           <div className="text-[11px] font-semibold uppercase tracking-widest text-white/75">
-            TOTAL JARAK
+            {periodFilter === 'month'
+              ? `TOTAL JARAK • ${selectedMonthLabel.toUpperCase()}`
+              : periodFilter === 'weekly'
+              ? 'TOTAL JARAK • 7 HARI TERAKHIR'
+              : 'TOTAL JARAK • SEMUA'}
           </div>
         </div>
 
@@ -936,6 +1071,18 @@ export function TripTrackerView({
           </div>
         </div>
 
+        {summary.count > 0 && (
+          <div className="rounded-2xl bg-white/14 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-white/90">
+            <span className="flex items-center gap-1.5 font-medium truncate">
+              <Fuel size={14} className="shrink-0" />
+              Estimasi BBM Trip
+            </span>
+            <span className="font-semibold tabular-nums shrink-0">
+              ~{formatNumber(summary.totalFuelLiters, 2)} L • {formatIDR(summary.totalCost)}
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
@@ -947,11 +1094,18 @@ export function TripTrackerView({
           </button>
           <button
             type="button"
-            onClick={() => setPeriodFilter((p) => (p === 'all' ? 'weekly' : 'all'))}
+            onClick={() => {
+              if (periodFilter === 'month') {
+                setPeriodFilter('all');
+              } else {
+                setSelectedMonth(currentMonthKey);
+                setPeriodFilter('month');
+              }
+            }}
             className="py-2.5 px-3 rounded-full bg-white/18 hover:bg-white/25 text-white text-[13px] font-semibold flex items-center justify-center gap-2 backdrop-blur-sm active:scale-[0.98] transition-all"
           >
             <Calendar size={16} />
-            <span>{periodFilter === 'weekly' ? '7 Hari' : 'Semua'}</span>
+            <span>{periodFilter === 'month' ? 'Semua Trip' : 'Bulan Ini'}</span>
           </button>
         </div>
       </section>
@@ -960,18 +1114,24 @@ export function TripTrackerView({
       {groupedByMonth.length === 0 ? (
         <div className="ios-card p-8 text-center space-y-3">
           <Navigation size={30} className="mx-auto opacity-40" />
-          <p className="text-[15px] font-semibold">Belum ada trip tercatat</p>
-          <p className="text-[13px]" style={{ color: 'var(--ios-secondary)' }}>
-            Ketuk tombol + di kanan atas atau mulai otomatis dari lokasi saat ini.
+          <p className="text-[15px] font-semibold">
+            {periodFilter === 'month'
+              ? `Belum ada trip di ${selectedMonthLabel}`
+              : periodFilter === 'weekly'
+              ? 'Belum ada trip dalam 7 hari terakhir'
+              : 'Belum ada trip tercatat'}
           </p>
-          {!activeTrip && (
+          <p className="text-[13px]" style={{ color: 'var(--ios-secondary)' }}>
+            Ketuk tombol <strong>Mulai Trip</strong> di kanan bawah untuk merekam perjalanan GPS.
+          </p>
+          {periodFilter !== 'all' && (
             <button
               type="button"
-              onClick={openStartModal}
-              className="px-5 py-2.5 rounded-full btn-primary text-[14px] font-semibold inline-flex items-center gap-2"
+              onClick={() => setPeriodFilter('all')}
+              className="px-4 py-2 rounded-full text-[13px] font-semibold inline-flex items-center gap-1.5 active:opacity-75"
+              style={{ backgroundColor: 'var(--ios-fill)', color: 'var(--ios-blue)' }}
             >
-              <Plus size={16} />
-              Mulai Trip Sekarang
+              Lihat Semua Trip
             </button>
           )}
         </div>
@@ -1540,6 +1700,40 @@ export function TripTrackerView({
         savedFilterStats={activeTrip?.filterStats}
         initialTab={debugInitialTab}
       />
+
+      {/* iOS-Native Floating Bottom-Right Start/Save Trip Button (above floating TabBar) */}
+      {typeof document !== 'undefined' &&
+        !pocketShieldOpen &&
+        createPortal(
+          <div className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+92px)] z-30 pointer-events-none">
+            <div className="w-full max-w-xl md:max-w-3xl lg:max-w-5xl mx-auto px-3.5 sm:px-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTrip) {
+                    openSaveDialog();
+                  } else {
+                    openStartModal();
+                  }
+                }}
+                aria-label={activeTrip ? 'Simpan trip aktif' : 'Mulai perjalanan baru'}
+                className={`pointer-events-auto ios-trip-fab h-[52px] pl-4 pr-5 rounded-full font-semibold text-[15px] tracking-tight flex items-center gap-2.5 active:scale-[0.95] transition-transform ${
+                  activeTrip ? 'btn-success' : 'btn-primary'
+                }`}
+              >
+                <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+                  {activeTrip ? (
+                    <Check size={16} strokeWidth={2.7} />
+                  ) : (
+                    <Navigation size={15} strokeWidth={2.5} />
+                  )}
+                </span>
+                <span>{activeTrip ? 'Simpan Trip' : 'Mulai Trip'}</span>
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
