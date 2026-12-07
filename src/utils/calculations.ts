@@ -526,6 +526,195 @@ export function decodePolyline(encoded: string): [number, number][] {
   return polyline.decode(encoded);
 }
 
+export function toMonthKey(value: string | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatMonthKeyLabel(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const d = new Date(year, monthIdx, 1);
+  return new Intl.DateTimeFormat('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(d);
+}
+
+export interface StatsMonthOption {
+  key: string;
+  label: string;
+  hasData: boolean;
+}
+
+export function getAvailableStatsMonths(
+  fuelLogs: FuelLog[],
+  expenses: ExpenseLog[],
+  trips: TripRecord[],
+  now: Date = new Date()
+): StatsMonthOption[] {
+  const withData = new Set<string>();
+
+  for (const log of fuelLogs) {
+    const key = toMonthKey(log.date);
+    if (key) withData.add(key);
+  }
+  for (const exp of expenses) {
+    const key = toMonthKey(exp.date);
+    if (key) withData.add(key);
+  }
+  for (const trip of trips) {
+    const key = toMonthKey(trip.startedAt || trip.endedAt);
+    if (key) withData.add(key);
+  }
+
+  const allKeys = new Set<string>(withData);
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = toMonthKey(d);
+    if (key) allKeys.add(key);
+  }
+
+  return Array.from(allKeys)
+    .sort((a, b) => b.localeCompare(a))
+    .map((key) => ({
+      key,
+      label: formatMonthKeyLabel(key),
+      hasData: withData.has(key),
+    }));
+}
+
+export interface PeriodStatsSummary {
+  monthKey: string | 'all';
+  label: string;
+  totalCost: number;
+  totalFuelCost: number;
+  totalOtherCost: number;
+  totalLiters: number;
+  fillUpCount: number;
+  expenseCount: number;
+  totalDistanceKm: number;
+  tripCount: number;
+  tripDistanceKm: number;
+  avgPricePerLiter: number | null;
+  avgKmPerLiter: number | null;
+  bestKmPerLiter: number | null;
+  worstKmPerLiter: number | null;
+  costPerKmFuel: number | null;
+  costPerKmTotal: number | null;
+  fuelLogs: ComputedFuelLog[];
+  expenses: ExpenseLog[];
+  trips: TripRecord[];
+}
+
+export function computePeriodStatsSummary(params: {
+  monthKey: string | 'all';
+  overallStats: VehicleStatsSummary;
+  computedFuelLogs: ComputedFuelLog[];
+  expenses: ExpenseLog[];
+  trips: TripRecord[];
+}): PeriodStatsSummary {
+  const { monthKey, overallStats, computedFuelLogs, expenses, trips } = params;
+
+  if (monthKey === 'all') {
+    const tripDistanceKm = Number(
+      trips.reduce((sum, t) => sum + t.distanceKm, 0).toFixed(1)
+    );
+    return {
+      monthKey: 'all',
+      label: 'Keseluruhan',
+      totalCost: overallStats.totalCost,
+      totalFuelCost: overallStats.totalFuelCost,
+      totalOtherCost: overallStats.totalOtherCost,
+      totalLiters: overallStats.totalLiters,
+      fillUpCount: overallStats.fillUpCount,
+      expenseCount: expenses.length,
+      totalDistanceKm: overallStats.totalDistanceKm,
+      tripCount: trips.length,
+      tripDistanceKm,
+      avgPricePerLiter: overallStats.avgPricePerLiter,
+      avgKmPerLiter: overallStats.avgKmPerLiter,
+      bestKmPerLiter: overallStats.bestKmPerLiter,
+      worstKmPerLiter: overallStats.worstKmPerLiter,
+      costPerKmFuel: overallStats.costPerKmFuel,
+      costPerKmTotal: overallStats.costPerKmTotal,
+      fuelLogs: computedFuelLogs,
+      expenses,
+      trips,
+    };
+  }
+
+  const monthLogs = computedFuelLogs.filter((l) => toMonthKey(l.date) === monthKey);
+  const monthExpenses = expenses.filter((e) => toMonthKey(e.date) === monthKey);
+  const monthTrips = trips.filter(
+    (t) => toMonthKey(t.startedAt || t.endedAt) === monthKey
+  );
+
+  const totalFuelCost = monthLogs.reduce((sum, l) => sum + l.totalCost, 0);
+  const totalOtherCost = monthExpenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalCost = totalFuelCost + totalOtherCost;
+  const totalLiters = monthLogs.reduce((sum, l) => sum + l.liters, 0);
+
+  const fuelIntervalKm = monthLogs.reduce(
+    (sum, l) => sum + (l.tripDistanceKm ?? 0),
+    0
+  );
+  const latestFuelMs = monthLogs.reduce(
+    (max, l) => Math.max(max, new Date(l.date).getTime()),
+    0
+  );
+  const tripsAfterLatestFuelKm = monthTrips.reduce((sum, t) => {
+    const endMs = new Date(t.endedAt || t.startedAt).getTime();
+    return endMs > latestFuelMs ? sum + t.distanceKm : sum;
+  }, 0);
+  const rawTripDistanceKm = monthTrips.reduce((sum, t) => sum + t.distanceKm, 0);
+  const tripDistanceKm = Number(rawTripDistanceKm.toFixed(1));
+  const totalDistanceKm = Math.max(
+    0,
+    Math.round(Math.max(fuelIntervalKm + tripsAfterLatestFuelKm, rawTripDistanceKm))
+  );
+
+  const validEff = monthLogs
+    .map((l) => l.kmPerLiter)
+    .filter((v): v is number => v !== null && v > 0 && Number.isFinite(v));
+
+  const avgKmPerLiter =
+    validEff.length > 0
+      ? validEff.reduce((a, b) => a + b, 0) / validEff.length
+      : null;
+  const bestKmPerLiter = validEff.length > 0 ? Math.max(...validEff) : null;
+  const worstKmPerLiter = validEff.length > 0 ? Math.min(...validEff) : null;
+  const avgPricePerLiter = totalLiters > 0 ? totalFuelCost / totalLiters : null;
+  const costPerKmFuel = totalDistanceKm > 0 ? totalFuelCost / totalDistanceKm : null;
+  const costPerKmTotal = totalDistanceKm > 0 ? totalCost / totalDistanceKm : null;
+
+  return {
+    monthKey,
+    label: formatMonthKeyLabel(monthKey),
+    totalCost,
+    totalFuelCost,
+    totalOtherCost,
+    totalLiters,
+    fillUpCount: monthLogs.length,
+    expenseCount: monthExpenses.length,
+    totalDistanceKm,
+    tripCount: monthTrips.length,
+    tripDistanceKm,
+    avgPricePerLiter,
+    avgKmPerLiter,
+    bestKmPerLiter,
+    worstKmPerLiter,
+    costPerKmFuel,
+    costPerKmTotal,
+    fuelLogs: monthLogs,
+    expenses: monthExpenses,
+    trips: monthTrips,
+  };
+}
+
 export interface MonthlyBucket {
   key: string;
   label: string;
@@ -547,7 +736,7 @@ export function computeMonthlyBuckets(
 
   for (let i = monthsCount - 1; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const key = toMonthKey(d);
     const label = new Intl.DateTimeFormat('id-ID', { month: 'short' }).format(d);
     const bucket: MonthlyBucket = {
       key,
@@ -562,8 +751,7 @@ export function computeMonthlyBuckets(
   }
 
   for (const log of computed) {
-    const d = new Date(log.date);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const key = toMonthKey(log.date);
     const b = map.get(key);
     if (b) {
       b.fuelCost += log.totalCost;
@@ -573,8 +761,7 @@ export function computeMonthlyBuckets(
   }
 
   for (const exp of expenses) {
-    const d = new Date(exp.date);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const key = toMonthKey(exp.date);
     const b = map.get(key);
     if (b) {
       b.otherCost += exp.amount;

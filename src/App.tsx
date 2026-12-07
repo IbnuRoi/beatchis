@@ -463,6 +463,7 @@ export function App() {
             computedFuelLogs={store.computedFuelLogs}
             rawFuelLogs={store.vehicleFuelLogs}
             expenses={store.vehicleExpenses}
+            trips={store.vehicleTrips}
             efficiencyUnit={store.settings.efficiencyUnit}
           />
         )}

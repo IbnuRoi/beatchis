@@ -1,15 +1,31 @@
-import { useMemo } from 'react';
-import { BarChart3, Fuel, Gauge, TrendingUp } from 'lucide-react';
-import type { EfficiencyUnit, ExpenseLog, FuelLog } from '../types/models';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BarChart3,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Fuel,
+  Gauge,
+  TrendingUp,
+} from 'lucide-react';
+import type {
+  EfficiencyUnit,
+  ExpenseLog,
+  FuelLog,
+  TripRecord,
+} from '../types/models';
 import {
   type ComputedFuelLog,
   type VehicleStatsSummary,
   computeMonthlyBuckets,
+  computePeriodStatsSummary,
   formatDateShort,
   formatEfficiency,
   formatIDR,
   formatIDRCompact,
   formatNumber,
+  getAvailableStatsMonths,
+  toMonthKey,
 } from '../utils/calculations';
 
 interface StatsViewProps {
@@ -17,6 +33,7 @@ interface StatsViewProps {
   computedFuelLogs: ComputedFuelLog[];
   rawFuelLogs: FuelLog[];
   expenses: ExpenseLog[];
+  trips: TripRecord[];
   efficiencyUnit: EfficiencyUnit;
 }
 
@@ -25,8 +42,73 @@ export function StatsView({
   computedFuelLogs,
   rawFuelLogs,
   expenses,
+  trips,
   efficiencyUnit,
 }: StatsViewProps) {
+  const currentMonthKey = useMemo(() => toMonthKey(new Date()), []);
+  const [filterMode, setFilterMode] = useState<'all' | 'month'>('all');
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+
+  const availableMonths = useMemo(
+    () => getAvailableStatsMonths(rawFuelLogs, expenses, trips),
+    [rawFuelLogs, expenses, trips]
+  );
+
+  // Keep selectedMonth valid if active vehicle changes
+  useEffect(() => {
+    if (
+      availableMonths.length > 0 &&
+      !availableMonths.some((m) => m.key === selectedMonth)
+    ) {
+      setSelectedMonth(availableMonths[0].key);
+    }
+  }, [availableMonths, selectedMonth]);
+
+  const activeMonthKey: string | 'all' =
+    filterMode === 'month' ? selectedMonth : 'all';
+
+  const periodStats = useMemo(
+    () =>
+      computePeriodStatsSummary({
+        monthKey: activeMonthKey,
+        overallStats: stats,
+        computedFuelLogs,
+        expenses,
+        trips,
+      }),
+    [activeMonthKey, stats, computedFuelLogs, expenses, trips]
+  );
+
+  const selectedMonthIndex = useMemo(
+    () => availableMonths.findIndex((m) => m.key === selectedMonth),
+    [availableMonths, selectedMonth]
+  );
+
+  const canGoPrevMonth =
+    selectedMonthIndex >= 0 && selectedMonthIndex < availableMonths.length - 1;
+  const canGoNextMonth = selectedMonthIndex > 0;
+
+  const handlePrevMonth = () => {
+    if (canGoPrevMonth) {
+      setSelectedMonth(availableMonths[selectedMonthIndex + 1].key);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (canGoNextMonth) {
+      setSelectedMonth(availableMonths[selectedMonthIndex - 1].key);
+    }
+  };
+
+  const handleSelectMonthBar = (monthKey: string) => {
+    if (filterMode === 'month' && selectedMonth === monthKey) {
+      setFilterMode('all');
+    } else {
+      setSelectedMonth(monthKey);
+      setFilterMode('month');
+    }
+  };
+
   const monthly = useMemo(
     () => computeMonthlyBuckets(rawFuelLogs, expenses, 6),
     [rawFuelLogs, expenses]
@@ -38,93 +120,239 @@ export function StatsView({
   );
 
   const effSeries = useMemo(() => {
-    return [...computedFuelLogs]
+    const asc = [...periodStats.fuelLogs]
       .reverse()
-      .filter((l) => l.kmPerLiter !== null && l.kmPerLiter > 0)
-      .slice(-10);
-  }, [computedFuelLogs]);
+      .filter((l) => l.kmPerLiter !== null && l.kmPerLiter > 0);
+    return filterMode === 'all' ? asc.slice(-10) : asc;
+  }, [periodStats.fuelLogs, filterMode]);
 
   const priceSeries = useMemo(() => {
-    return [...computedFuelLogs].reverse().slice(-10);
-  }, [computedFuelLogs]);
+    const asc = [...periodStats.fuelLogs].reverse();
+    return filterMode === 'all' ? asc.slice(-10) : asc;
+  }, [periodStats.fuelLogs, filterMode]);
 
   const categoryBreakdown = useMemo(() => {
     const map = new Map<string, number>();
-    if (stats.totalFuelCost > 0) {
-      map.set('BBM', stats.totalFuelCost);
+    if (periodStats.totalFuelCost > 0) {
+      map.set('BBM', periodStats.totalFuelCost);
     }
-    for (const e of expenses) {
+    for (const e of periodStats.expenses) {
       map.set(e.category, (map.get(e.category) ?? 0) + e.amount);
     }
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
-  }, [stats.totalFuelCost, expenses]);
+  }, [periodStats.totalFuelCost, periodStats.expenses]);
+
+  const periodActivitySummary = useMemo(() => {
+    const parts: string[] = [];
+    if (periodStats.fillUpCount > 0) parts.push(`${periodStats.fillUpCount} BBM`);
+    if (periodStats.expenseCount > 0) parts.push(`${periodStats.expenseCount} Biaya`);
+    if (periodStats.tripCount > 0) parts.push(`${periodStats.tripCount} Trip`);
+    return parts.length > 0 ? parts.join(' • ') : 'Belum ada data';
+  }, [periodStats.fillUpCount, periodStats.expenseCount, periodStats.tripCount]);
 
   return (
     <div className="space-y-5">
-      <header className="pt-1">
-        <p className="text-[13px] font-medium uppercase tracking-wide" style={{ color: 'var(--ios-secondary)' }}>
-          Analitik Kendaraan
-        </p>
-        <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight leading-tight">
-          Statistik
-        </h1>
+      <header className="pt-1 space-y-3">
+        <div>
+          <p className="text-[13px] font-medium uppercase tracking-wide" style={{ color: 'var(--ios-secondary)' }}>
+            Analitik Kendaraan
+          </p>
+          <h1 className="text-[28px] sm:text-[34px] font-bold tracking-tight leading-tight">
+            Statistik
+          </h1>
+        </div>
+
+        {/* Period Filter Control (Keseluruhan vs Bulanan) */}
+        <div className="space-y-2">
+          <div
+            role="group"
+            aria-label="Filter periode statistik"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl"
+            style={{ backgroundColor: 'var(--ios-fill)' }}
+          >
+            <button
+              type="button"
+              aria-pressed={filterMode === 'all'}
+              onClick={() => setFilterMode('all')}
+              className="py-2 px-3 rounded-[10px] text-[13px] font-semibold transition-all"
+              style={
+                filterMode === 'all'
+                  ? {
+                      backgroundColor: 'var(--ios-card)',
+                      color: 'var(--ios-label)',
+                      boxShadow: '0 1px 4px rgba(15, 23, 42, 0.1)',
+                    }
+                  : { color: 'var(--ios-secondary)' }
+              }
+            >
+              Keseluruhan
+            </button>
+            <button
+              type="button"
+              aria-pressed={filterMode === 'month'}
+              onClick={() => setFilterMode('month')}
+              className="py-2 px-3 rounded-[10px] text-[13px] font-semibold transition-all"
+              style={
+                filterMode === 'month'
+                  ? {
+                      backgroundColor: 'var(--ios-card)',
+                      color: 'var(--ios-label)',
+                      boxShadow: '0 1px 4px rgba(15, 23, 42, 0.1)',
+                    }
+                  : { color: 'var(--ios-secondary)' }
+              }
+            >
+              Bulanan
+            </button>
+          </div>
+
+          {filterMode === 'month' && (
+            <div className="ios-card px-2 py-2 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handlePrevMonth}
+                disabled={!canGoPrevMonth}
+                aria-label="Bulan sebelumnya"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 active:opacity-70 disabled:opacity-30 transition-opacity"
+                style={{ backgroundColor: 'var(--ios-fill)' }}
+              >
+                <ChevronLeft size={18} />
+              </button>
+
+              <div className="flex items-center justify-center gap-1.5 min-w-0 flex-1">
+                <Calendar
+                  size={15}
+                  className="shrink-0"
+                  style={{ color: 'var(--ios-blue)' }}
+                />
+                <select
+                  aria-label="Pilih bulan statistik"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="bg-transparent text-[14px] font-semibold text-center outline-none cursor-pointer truncate max-w-full"
+                  style={{ color: 'var(--ios-label)' }}
+                >
+                  {availableMonths.map((opt) => (
+                    <option
+                      key={opt.key}
+                      value={opt.key}
+                      style={{
+                        backgroundColor: 'var(--ios-card)',
+                        color: 'var(--ios-label)',
+                      }}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleNextMonth}
+                disabled={!canGoNextMonth}
+                aria-label="Bulan berikutnya"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 active:opacity-70 disabled:opacity-30 transition-opacity"
+                style={{ backgroundColor: 'var(--ios-fill)' }}
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Fuelio Key Numbers Grid */}
       <section className="ios-card p-4 space-y-3">
-        <div className="flex items-center gap-2 text-[14px] font-semibold">
-          <BarChart3 size={17} style={{ color: 'var(--ios-blue)' }} />
-          <span>Ringkasan Keseluruhan</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[14px] font-semibold min-w-0">
+            <BarChart3 size={17} className="shrink-0" style={{ color: 'var(--ios-blue)' }} />
+            <span className="truncate">
+              {filterMode === 'all'
+                ? 'Ringkasan Keseluruhan'
+                : `Ringkasan ${periodStats.label}`}
+            </span>
+          </div>
+          {filterMode === 'month' && (
+            <span
+              className="text-[11px] font-medium px-2 py-0.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: 'var(--ios-fill)',
+                color: 'var(--ios-secondary)',
+              }}
+            >
+              {periodActivitySummary}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-y-3 gap-x-4 text-[13px]">
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Total Pengeluaran</div>
             <div className="text-[17px] font-bold tabular-nums">
-              {formatIDR(stats.totalCost)}
+              {formatIDR(periodStats.totalCost)}
             </div>
           </div>
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Total BBM Terisi</div>
             <div className="text-[17px] font-bold tabular-nums">
-              {formatNumber(stats.totalLiters, 1)} L ({stats.fillUpCount}x)
+              {formatNumber(periodStats.totalLiters, 1)} L ({periodStats.fillUpCount}x)
             </div>
           </div>
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Jarak Tercatat</div>
             <div className="text-[17px] font-bold tabular-nums">
-              {stats.totalDistanceKm.toLocaleString('id-ID')} km
+              {periodStats.totalDistanceKm.toLocaleString('id-ID')} km
             </div>
           </div>
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Rata-rata Harga/L</div>
             <div className="text-[17px] font-bold tabular-nums">
-              {stats.avgPricePerLiter ? formatIDR(stats.avgPricePerLiter) : '—'}
+              {periodStats.avgPricePerLiter ? formatIDR(periodStats.avgPricePerLiter) : '—'}
             </div>
           </div>
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Efisiensi Terbaik</div>
             <div className="text-[16px] font-semibold tabular-nums" style={{ color: 'var(--ios-green)' }}>
-              {formatEfficiency(stats.bestKmPerLiter, efficiencyUnit)}
+              {formatEfficiency(periodStats.bestKmPerLiter, efficiencyUnit)}
             </div>
           </div>
           <div>
             <div style={{ color: 'var(--ios-secondary)' }}>Efisiensi Terboros</div>
             <div className="text-[16px] font-semibold tabular-nums" style={{ color: 'var(--ios-orange)' }}>
-              {formatEfficiency(stats.worstKmPerLiter, efficiencyUnit)}
+              {formatEfficiency(periodStats.worstKmPerLiter, efficiencyUnit)}
             </div>
+          </div>
+        </div>
+
+        <div className="pt-3 ios-hairline-t grid grid-cols-2 gap-4 text-[12px]">
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: 'var(--ios-secondary)' }}>Biaya / km</span>
+            <span className="font-semibold tabular-nums">
+              {periodStats.costPerKmTotal
+                ? `${formatIDR(periodStats.costPerKmTotal)}/km`
+                : '—'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: 'var(--ios-secondary)' }}>Trip GPS</span>
+            <span className="font-semibold tabular-nums">
+              {periodStats.tripCount > 0
+                ? `${periodStats.tripCount}x (${formatNumber(periodStats.tripDistanceKm, 1)} km)`
+                : '—'}
+            </span>
           </div>
         </div>
       </section>
 
       {/* Monthly Spending Bar Chart (Apple Health Style) */}
       <section className="ios-card p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold">
             <Fuel size={17} style={{ color: 'var(--ios-blue)' }} />
             <span>Pengeluaran 6 Bulan Terakhir</span>
           </div>
-          <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--ios-secondary)' }}>
+          <div className="flex items-center gap-3 text-[11px] shrink-0" style={{ color: 'var(--ios-secondary)' }}>
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: 'var(--ios-blue)' }} />
               BBM
@@ -136,19 +364,44 @@ export function StatsView({
           </div>
         </div>
 
-        <div className="grid grid-cols-6 gap-2 items-end h-40 pt-4">
+        <div className="grid grid-cols-6 gap-1.5 items-end h-44 pt-2">
           {monthly.map((m) => {
             const total = m.fuelCost + m.otherCost;
             const fuelPct = Math.round((m.fuelCost / maxMonthlySpend) * 100);
             const otherPct = Math.round((m.otherCost / maxMonthlySpend) * 100);
+            const isSelected = filterMode === 'month' && selectedMonth === m.key;
+            const isDimmed = filterMode === 'month' && !isSelected;
+
             return (
-              <div key={m.key} className="flex flex-col items-center h-full justify-end gap-1.5">
-                <div className="text-[10px] tabular-nums truncate max-w-full" style={{ color: 'var(--ios-secondary)' }}>
+              <button
+                key={m.key}
+                type="button"
+                aria-pressed={isSelected}
+                aria-label={`Filter statistik bulan ${m.label}`}
+                onClick={() => handleSelectMonthBar(m.key)}
+                className="flex flex-col items-center h-full justify-end gap-1.5 rounded-xl py-1.5 px-1 transition-all active:scale-95"
+                style={{
+                  backgroundColor: isSelected ? 'var(--ios-fill)' : 'transparent',
+                  opacity: isDimmed ? 0.55 : 1,
+                }}
+              >
+                <div
+                  className="text-[10px] tabular-nums truncate max-w-full"
+                  style={{
+                    color: isSelected ? 'var(--ios-label)' : 'var(--ios-secondary)',
+                    fontWeight: isSelected ? 600 : 400,
+                  }}
+                >
                   {total > 0 ? formatIDRCompact(total).replace('Rp ', '') : '0'}
                 </div>
                 <div
                   className="w-full max-w-[30px] flex flex-col justify-end rounded-lg overflow-hidden"
-                  style={{ height: '92px', backgroundColor: 'var(--ios-fill)' }}
+                  style={{
+                    height: '92px',
+                    backgroundColor: 'var(--ios-fill)',
+                    outline: isSelected ? '2px solid var(--ios-blue)' : 'none',
+                    outlineOffset: '1px',
+                  }}
                 >
                   {otherPct > 0 && (
                     <div
@@ -167,30 +420,46 @@ export function StatsView({
                     />
                   )}
                 </div>
-                <div className="text-[11px] font-medium" style={{ color: 'var(--ios-secondary)' }}>
+                <div
+                  className="text-[11px]"
+                  style={{
+                    color: isSelected ? 'var(--ios-blue)' : 'var(--ios-secondary)',
+                    fontWeight: isSelected ? 700 : 500,
+                  }}
+                >
                   {m.label}
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
+
+        <p className="text-[11px] text-center" style={{ color: 'var(--ios-tertiary)' }}>
+          {filterMode === 'month'
+            ? 'Ketuk bulan lain untuk berpindah, atau ketuk ulang bulan aktif untuk lihat keseluruhan.'
+            : 'Ketuk salah satu batang bulan untuk melihat statistik bulan tersebut.'}
+        </p>
       </section>
 
       {/* Fuel Efficiency Trend SVG Line Chart */}
       <section className="ios-card p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-semibold">
             <Gauge size={17} style={{ color: 'var(--ios-green)' }} />
             <span>Tren Konsumsi BBM</span>
           </div>
           <span className="text-[12px] font-semibold tabular-nums" style={{ color: 'var(--ios-green)' }}>
-            Avg: {formatEfficiency(stats.avgKmPerLiter, efficiencyUnit)}
+            Avg: {formatEfficiency(periodStats.avgKmPerLiter, efficiencyUnit)}
           </span>
         </div>
 
         {effSeries.length < 2 ? (
           <p className="text-[13px] py-4 text-center" style={{ color: 'var(--ios-secondary)' }}>
-            Butuh minimal 2 interval Full Tank untuk menampilkan grafik tren konsumsi.
+            {filterMode === 'month'
+              ? effSeries.length === 1
+                ? `Tercatat 1 interval Full Tank di ${periodStats.label} (${formatEfficiency(effSeries[0].kmPerLiter, efficiencyUnit)}). Butuh minimal 2 interval untuk grafik tren.`
+                : `Belum ada interval Full Tank di ${periodStats.label}.`
+              : 'Butuh minimal 2 interval Full Tank untuk menampilkan grafik tren konsumsi.'}
           </p>
         ) : (
           <MiniLineChart
@@ -219,7 +488,11 @@ export function StatsView({
 
         {priceSeries.length < 2 ? (
           <p className="text-[13px] py-4 text-center" style={{ color: 'var(--ios-secondary)' }}>
-            Catat minimal 2 pengisian untuk melihat grafik harga.
+            {filterMode === 'month'
+              ? priceSeries.length === 1
+                ? `Tercatat 1 pengisian di ${periodStats.label} (${formatIDR(priceSeries[0].pricePerLiter)}/L). Butuh minimal 2 pengisian untuk grafik fluktuasi.`
+                : `Belum ada pengisian BBM di ${periodStats.label}.`
+              : 'Catat minimal 2 pengisian untuk melihat grafik harga.'}
           </p>
         ) : (
           <MiniLineChart
@@ -233,15 +506,27 @@ export function StatsView({
 
       {/* Cost Breakdown by Category */}
       <section className="ios-card p-4 space-y-3">
-        <h2 className="text-[14px] font-semibold">Komposisi Biaya Kendaraan</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[14px] font-semibold">Komposisi Biaya Kendaraan</h2>
+          {filterMode === 'month' && (
+            <span className="text-[12px] font-medium" style={{ color: 'var(--ios-secondary)' }}>
+              {periodStats.label}
+            </span>
+          )}
+        </div>
         {categoryBreakdown.length === 0 ? (
           <p className="text-[13px]" style={{ color: 'var(--ios-secondary)' }}>
-            Belum ada data biaya.
+            {filterMode === 'month'
+              ? `Belum ada data biaya di ${periodStats.label}.`
+              : 'Belum ada data biaya.'}
           </p>
         ) : (
           <div className="space-y-2.5">
             {categoryBreakdown.map(([cat, amount]) => {
-              const pct = stats.totalCost > 0 ? (amount / stats.totalCost) * 100 : 0;
+              const pct =
+                periodStats.totalCost > 0
+                  ? (amount / periodStats.totalCost) * 100
+                  : 0;
               return (
                 <div key={cat} className="space-y-1">
                   <div className="flex items-center justify-between text-[13px]">
