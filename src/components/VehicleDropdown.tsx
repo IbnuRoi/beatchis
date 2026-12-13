@@ -39,8 +39,10 @@ export function VehicleDropdown({
           name="vehicle"
           value={activeVehicleId}
           onChange={(e) => onSelect(e.target.value)}
-          className="appearance-none rounded-full text-[13px] font-semibold cursor-pointer pl-8 pr-8 py-1.5 min-h-[36px] max-w-[190px] truncate outline-none transition-colors"
+          className="appearance-none rounded-full text-[13px] font-semibold cursor-pointer py-1.5 min-h-[36px] max-w-[190px] truncate outline-none transition-colors"
           style={{
+            paddingLeft: '34px',
+            paddingRight: '28px',
             backgroundColor: 'var(--ios-fill)',
             border: '1px solid var(--nav-border)',
             color: 'var(--ios-blue)',

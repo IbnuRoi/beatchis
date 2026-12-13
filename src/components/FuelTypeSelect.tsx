@@ -46,8 +46,10 @@ export function FuelTypeSelect({ id, value, onChange }: FuelTypeSelectProps) {
           name="fuelType"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="ios-select appearance-none pl-11 pr-9 cursor-pointer font-semibold"
+          className="ios-select appearance-none cursor-pointer font-semibold"
           style={{
+            paddingLeft: '46px',
+            paddingRight: '36px',
             color: 'var(--ios-label)',
             WebkitTextFillColor: 'var(--ios-label)',
             opacity: 1,
