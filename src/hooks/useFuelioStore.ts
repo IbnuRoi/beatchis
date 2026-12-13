@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { TRACKING_CONFIG } from '../tracking/config';
 import type {
   ActiveTripState,
@@ -17,6 +18,7 @@ import {
   clearLogsCloudData,
   fetchAuthMe,
   fetchCloudSnapshot,
+  hasStoredBearerToken,
   loginWithPassword,
   logoutSession,
   pushMetaValue,
@@ -336,8 +338,53 @@ export function useFuelioStore() {
   }, [refreshFromLocal, syncWithCloud]);
 
   useEffect(() => {
-    void refreshFromLocal();
-    void checkAuthAndSync();
+    let cancelled = false;
+
+    const bootstrap = async () => {
+      const [, unlocked, savedUserId, savedProfile, hasNativeToken] = await Promise.all([
+        refreshFromLocal(),
+        getLocalAuthUnlocked(),
+        getSessionUserId(),
+        getSessionProfile(),
+        hasStoredBearerToken(),
+      ]);
+
+      if (cancelled) return;
+
+      // Instant local-first startup: unlock UI immediately from IndexedDB (~15 ms)
+      // when previously authenticated, then verify & sync with Cloudflare in background.
+      if (unlocked) {
+        setAuth((prev) =>
+          prev.checked
+            ? prev
+            : {
+                checked: true,
+                authenticated: true,
+                offlineUnlocked: true,
+                userId: savedUserId ?? undefined,
+                username: savedProfile?.username,
+                displayName: savedProfile?.displayName,
+                configured: true,
+              }
+        );
+      } else if (Capacitor.isNativePlatform() && !hasNativeToken) {
+        // Fresh native iOS install with no stored Bearer token: show login immediately
+        setAuth({
+          checked: true,
+          authenticated: false,
+          offlineUnlocked: false,
+          configured: true,
+        });
+        return;
+      }
+
+      void checkAuthAndSync();
+    };
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, [refreshFromLocal, checkAuthAndSync]);
 
   // Instant cross-tab local realtime sync via BroadcastChannel

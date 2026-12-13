@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Bike, Car, ChevronDown } from 'lucide-react';
 import type { Vehicle } from '../types/models';
+import { supportsCustomBaseSelect } from '../utils/selectSupport';
 
 interface VehicleDropdownProps {
   vehicles: Vehicle[];
@@ -13,13 +14,7 @@ export function VehicleDropdown({
   activeVehicleId,
   onSelect,
 }: VehicleDropdownProps) {
-  const supportsBaseSelect = useMemo(
-    () =>
-      typeof CSS !== 'undefined' &&
-      typeof CSS.supports === 'function' &&
-      CSS.supports('appearance', 'base-select'),
-    []
-  );
+  const supportsBaseSelect = useMemo(() => supportsCustomBaseSelect(), []);
 
   if (vehicles.length === 0) return null;
 
@@ -49,10 +44,19 @@ export function VehicleDropdown({
             backgroundColor: 'var(--ios-fill)',
             border: '1px solid var(--nav-border)',
             color: 'var(--ios-blue)',
+            WebkitTextFillColor: 'var(--ios-blue)',
+            opacity: 1,
           }}
         >
           {vehicles.map((v) => (
-            <option key={v.id} value={v.id}>
+            <option
+              key={v.id}
+              value={v.id}
+              style={{
+                backgroundColor: 'var(--ios-card)',
+                color: 'var(--ios-label)',
+              }}
+            >
               {v.name}
             </option>
           ))}

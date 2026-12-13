@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { ChevronDown, Fuel } from 'lucide-react';
 import { FUEL_OPTIONS } from '../utils/fuelPrices';
+import { supportsCustomBaseSelect } from '../utils/selectSupport';
 
 interface FuelTypeSelectProps {
   id: string;
@@ -9,13 +10,7 @@ interface FuelTypeSelectProps {
 }
 
 export function FuelTypeSelect({ id, value, onChange }: FuelTypeSelectProps) {
-  const supportsBaseSelect = useMemo(
-    () =>
-      typeof CSS !== 'undefined' &&
-      typeof CSS.supports === 'function' &&
-      CSS.supports('appearance', 'base-select'),
-    []
-  );
+  const supportsBaseSelect = useMemo(() => supportsCustomBaseSelect(), []);
 
   // Include custom vehicle fuelType if not in standard list
   const options = useMemo(() => {
@@ -28,25 +23,45 @@ export function FuelTypeSelect({ id, value, onChange }: FuelTypeSelectProps) {
     ];
   }, [value]);
 
+  const activeOption = useMemo(
+    () => options.find((o) => o.value === value) ?? options[0],
+    [options, value]
+  );
+
   if (!supportsBaseSelect) {
     return (
       <div className="relative flex items-center">
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute left-3 flex items-center"
-          style={{ color: 'var(--ios-blue)' }}
+          className="pointer-events-none absolute left-2.5 w-7 h-7 rounded-lg flex items-center justify-center"
+          style={{
+            backgroundColor: `${activeOption?.accent ?? '#4f46e5'}1f`,
+            color: activeOption?.accent ?? 'var(--ios-blue)',
+          }}
         >
-          <Fuel size={16} />
+          <Fuel size={15} />
         </span>
         <select
           id={id}
           name="fuelType"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="ios-select appearance-none pl-9 pr-9 cursor-pointer"
+          className="ios-select appearance-none pl-11 pr-9 cursor-pointer font-semibold"
+          style={{
+            color: 'var(--ios-label)',
+            WebkitTextFillColor: 'var(--ios-label)',
+            opacity: 1,
+          }}
         >
           {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
+            <option
+              key={opt.value}
+              value={opt.value}
+              style={{
+                backgroundColor: 'var(--ios-card)',
+                color: 'var(--ios-label)',
+              }}
+            >
               {opt.value}
             </option>
           ))}
